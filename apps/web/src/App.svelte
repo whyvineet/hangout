@@ -140,8 +140,33 @@
     const url = new URL(window.location.href);
     url.searchParams.set("room", ui.roomId);
     url.searchParams.set("code", ui.inviteCode);
-    await navigator.clipboard?.writeText(url.toString());
-    copySuccess = true;
+    const text = url.toString();
+
+    let ok = false;
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } catch {
+        /* fall through to the legacy method */
+      }
+    }
+    if (!ok) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        ok = document.execCommand("copy");
+      } finally {
+        document.body.removeChild(ta);
+      }
+    }
+    if (!ok) window.prompt("Copy this invite link:", text);
+
+    copySuccess = ok;
     setTimeout(() => (copySuccess = false), 1500);
   }
 
