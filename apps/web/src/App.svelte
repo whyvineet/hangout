@@ -883,7 +883,7 @@
       {#if inHangout}
         <section class="yt-section yt-stage">
           <div class="yt-frame-box">
-            <div bind:this={ytHostEl}></div>
+            <div class="yt-host" bind:this={ytHostEl}></div>
             {#if !ui.view?.youtube.videoId}
               <div class="yt-empty">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
