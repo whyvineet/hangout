@@ -1,7 +1,9 @@
 /**
  * Protocol limits. Values mirror docs/PROTOCOL.md (draft 1) and DECISIONS D-002 / D-006.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
+/** Number of selectable player mascots. */
+export const AVATAR_COUNT = 8;
 export const CANVAS_WIDTH = 800;
 export const CANVAS_HEIGHT = 600;
 export const MAX_PAYLOAD_BYTES = 64 * 1024;

@@ -1,5 +1,11 @@
 import * as v from "valibot";
-import { CANVAS_HEIGHT, CANVAS_WIDTH } from "./limits.js";
+import { AVATAR_COUNT, CANVAS_HEIGHT, CANVAS_WIDTH } from "./limits.js";
+
+export const GAME_MODES = ["individual", "team", "steal", "race", "coop"] as const;
+export type GameMode = (typeof GAME_MODES)[number];
+export const WORD_LEVELS = ["easy", "medium", "hard"] as const;
+export type WordLevel = (typeof WORD_LEVELS)[number];
+export type TeamId = 0 | 1;
 
 export type SocketState = "UNAUTH" | "PENDING" | "ADMITTED" | "KICKED";
 
@@ -20,6 +26,7 @@ export const KnockMessageSchema = v.strictObject({
   protocol: u16Schema,
   nickname: nonEmptyShortStr(24),
   inviteCode: nonEmptyShortStr(64),
+  avatar: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(AVATAR_COUNT - 1))),
 });
 
 export const ResumeMessageSchema = v.strictObject({
@@ -115,6 +122,17 @@ export const ScribbleChooseWordMessageSchema = v.strictObject({
   index: v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(2)),
 });
 
+export const HostGameSettingsMessageSchema = v.strictObject({
+  t: v.literal("host_game_settings"),
+  gameMode: v.optional(v.picklist(GAME_MODES)),
+  level: v.optional(v.picklist(WORD_LEVELS)),
+});
+
+export const SetTeamMessageSchema = v.strictObject({
+  t: v.literal("set_team"),
+  team: v.picklist([0, 1]),
+});
+
 export const ClientControlMessageSchema = v.variant("t", [
   KnockMessageSchema,
   ResumeMessageSchema,
@@ -134,6 +152,8 @@ export const ClientControlMessageSchema = v.variant("t", [
   HostScribbleStartMessageSchema,
   HostScribbleSkipMessageSchema,
   ScribbleChooseWordMessageSchema,
+  HostGameSettingsMessageSchema,
+  SetTeamMessageSchema,
 ]);
 
 export type ClientControlMessage = v.InferOutput<typeof ClientControlMessageSchema>;
@@ -159,6 +179,8 @@ export const CLIENT_ALLOW_LIST: Readonly<Record<SocketState, ReadonlySet<ClientC
     "host_scribble_start",
     "host_scribble_skip",
     "scribble_choose_word",
+    "host_game_settings",
+    "set_team",
   ]),
   KICKED: new Set<ClientControlType>(),
 };
@@ -171,11 +193,14 @@ export interface PlayerSummary {
   readonly solved: boolean;
   readonly isDrawer: boolean;
   readonly connected: boolean;
+  readonly avatar: number;
+  readonly team: TeamId;
 }
 
 export interface PendingKnockSummary {
   readonly userId: string;
   readonly nickname: string;
+  readonly avatar: number;
   readonly requestedAtMs: number;
 }
 
@@ -205,6 +230,15 @@ export interface ScribbleView {
   readonly wordLength: number;
   readonly secretWord: string | null;
   readonly wordChoices: readonly string[] | null;
+  /** Everyone drawing this turn. Two in Drawing Race, otherwise one. */
+  readonly artistUserIds: readonly string[];
+  /** Guess or Steal only. */
+  readonly stage: "guess" | "steal";
+  readonly teamScores: readonly [number, number];
+  readonly coopScore: number;
+  readonly coopGoal: number;
+  /** Final standings line, set once a game has finished. */
+  readonly result: string | null;
   readonly roundResults: readonly {
     readonly userId: string;
     readonly nickname: string;
@@ -216,6 +250,8 @@ export interface ScribbleView {
 export interface RoomView {
   readonly roomId: string;
   readonly mode: RoomMode;
+  readonly gameMode: GameMode;
+  readonly level: WordLevel;
   readonly hostUserId: string;
   readonly hostDisconnected: boolean;
   readonly members: readonly PlayerSummary[];
