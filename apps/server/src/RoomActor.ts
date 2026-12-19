@@ -3,7 +3,6 @@ import {
   containsSpoiler,
   type GameMode,
   type TeamId,
-  type WordLevel,
   DecodeError,
   decodeClientFrame,
   encodeServerFrame,
@@ -48,7 +47,6 @@ export interface RoomActorOptions {
   readonly hostUserId: string;
   readonly hostNickname: string;
   readonly hostAvatar?: number;
-  readonly level?: WordLevel;
   readonly videoVerifier: VideoVerifier;
   readonly hostGraceMs?: number;
   readonly idleStrokeTimeoutMs?: number;
@@ -172,7 +170,6 @@ export class RoomActor {
 
   private mode: RoomMode = "HANGOUT_FREE";
   private gameMode: GameMode = "individual";
-  private level: WordLevel;
   private readonly members = new Map<string, MemberRecord>();
   private readonly pendingKnocks = new Map<string, PendingRecord>();
   private readonly denySet = new Set<string>();
@@ -218,7 +215,6 @@ export class RoomActor {
     this.scribbleChooseMs = opts.scribbleChooseMs ?? SCRIBBLE_CHOOSE_DEFAULT_MS;
     this.scribbleRoundEndMs = opts.scribbleRoundEndMs ?? SCRIBBLE_ROUND_END_DEFAULT_MS;
     this.onEmpty = opts.onEmpty;
-    this.level = opts.level ?? "easy";
 
     this.members.set(opts.hostUserId, {
       userId: opts.hostUserId,
@@ -721,7 +717,7 @@ export class RoomActor {
         this.handleScribbleChooseWord(member, msg.index);
         return;
       case "host_game_settings":
-        this.handleHostGameSettings(member, msg.gameMode, msg.level);
+        this.handleHostGameSettings(member, msg.gameMode);
         return;
       case "set_team":
         this.handleSetTeam(member, msg.team);
@@ -1230,15 +1226,10 @@ export class RoomActor {
     this.broadcastRoomState();
   }
 
-  private handleHostGameSettings(
-    actor: MemberRecord,
-    gameMode?: GameMode,
-    level?: WordLevel,
-  ): void {
+  private handleHostGameSettings(actor: MemberRecord, gameMode: GameMode): void {
     if (actor.userId !== this.hostUserId) return;
     if (this.mode !== "HANGOUT_FREE" && this.mode !== "SCRIBBLE_LOBBY") return;
-    if (gameMode) this.gameMode = gameMode;
-    if (level) this.level = level;
+    this.gameMode = gameMode;
     if (this.scribble) this.scribble.result = null;
     this.broadcastRoomState();
   }
@@ -1373,7 +1364,7 @@ export class RoomActor {
     sc.artists = [...artists];
     sc.stage = "guess";
     sc.secretWord = null;
-    sc.wordChoices = pickWordChoices(3, sc.usedWords, this.level);
+    sc.wordChoices = pickWordChoices(3, sc.usedWords);
     sc.revealedIndices.clear();
     sc.closing = false;
     sc.solveOrder = 0;
@@ -2049,7 +2040,6 @@ export class RoomActor {
       roomId: this.roomId,
       mode: this.mode,
       gameMode: this.gameMode,
-      level: this.level,
       hostUserId: this.hostUserId,
       hostDisconnected: !(hostMember?.connected ?? false),
       members,

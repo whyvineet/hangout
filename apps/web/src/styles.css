@@ -1350,35 +1350,6 @@ input[type="range"] {
   gap: 16px;
   justify-content: center;
 }
-.level-row {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-}
-.level-btn {
-  height: 42px;
-  border: 2.5px solid var(--ink);
-  border-radius: 12px;
-  background: var(--surface);
-  font-family: var(--font-display);
-  font-weight: 700;
-  box-shadow: 0 3px 0 var(--ink);
-}
-.level-btn:disabled {
-  cursor: default;
-}
-.level-btn.is-active.level-btn--easy {
-  background: var(--mint);
-}
-.level-btn.is-active.level-btn--medium {
-  background: var(--yellow);
-}
-.level-btn.is-active.level-btn--hard {
-  background: var(--pink);
-}
-.level-btn.is-active::before {
-  content: "✓ ";
-}
 .gate-foot {
   display: flex;
   align-items: center;
@@ -1581,14 +1552,6 @@ input[type="range"] {
   color: var(--muted);
   font-size: 13px;
   line-height: 1.35;
-}
-.setup-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.setup-row .level-row {
-  flex: 1;
 }
 .teams {
   display: grid;

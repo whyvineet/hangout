@@ -9,8 +9,6 @@ import {
   MAX_PAYLOAD_BYTES,
   parseClientControlMessage,
   type SocketState,
-  WORD_LEVELS,
-  type WordLevel,
 } from "@hangout/protocol";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { TokenBucketLimiter } from "./rateLimiter.js";
@@ -224,7 +222,6 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
         body.avatar < AVATAR_COUNT
           ? body.avatar
           : 0;
-      const level: WordLevel = WORD_LEVELS.find((l) => l === body.level) ?? "easy";
       const roomId = randomId(6);
       const inviteCode = randomId(8);
       const hostUserId = `u_${randomId(8)}`;
@@ -236,7 +233,6 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
         hostUserId,
         hostNickname: nickname,
         hostAvatar: avatar,
-        level,
         videoVerifier,
         ...(options.hostGraceMs !== undefined ? { hostGraceMs: options.hostGraceMs } : {}),
         ...(options.idleStrokeTimeoutMs !== undefined

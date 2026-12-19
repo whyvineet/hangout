@@ -3,8 +3,6 @@ import { AVATAR_COUNT, CANVAS_HEIGHT, CANVAS_WIDTH } from "./limits.js";
 
 export const GAME_MODES = ["individual", "team", "steal", "race", "coop"] as const;
 export type GameMode = (typeof GAME_MODES)[number];
-export const WORD_LEVELS = ["easy", "medium", "hard"] as const;
-export type WordLevel = (typeof WORD_LEVELS)[number];
 export type TeamId = 0 | 1;
 
 export type SocketState = "UNAUTH" | "PENDING" | "ADMITTED" | "KICKED";
@@ -124,8 +122,7 @@ export const ScribbleChooseWordMessageSchema = v.strictObject({
 
 export const HostGameSettingsMessageSchema = v.strictObject({
   t: v.literal("host_game_settings"),
-  gameMode: v.optional(v.picklist(GAME_MODES)),
-  level: v.optional(v.picklist(WORD_LEVELS)),
+  gameMode: v.picklist(GAME_MODES),
 });
 
 export const SetTeamMessageSchema = v.strictObject({
@@ -251,7 +248,6 @@ export interface RoomView {
   readonly roomId: string;
   readonly mode: RoomMode;
   readonly gameMode: GameMode;
-  readonly level: WordLevel;
   readonly hostUserId: string;
   readonly hostDisconnected: boolean;
   readonly members: readonly PlayerSummary[];

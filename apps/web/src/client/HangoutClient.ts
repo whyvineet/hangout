@@ -3,7 +3,6 @@ import {
   type ClientControlMessage,
   type RoomView,
   type ServerControlMessage,
-  type WordLevel,
 } from "@hangout/protocol";
 import type { CanvasEngine } from "../engine/CanvasEngine.js";
 import type { YouTubeController } from "../engine/YouTubeController.js";
@@ -98,7 +97,7 @@ export class HangoutClient {
     this.onStateChange(this.state);
   }
 
-  async createRoom(nickname: string, avatar: number, level: WordLevel): Promise<void> {
+  async createRoom(nickname: string, avatar: number): Promise<void> {
     this.manualClose = false;
     this.avatar = avatar;
     this.nickname = nickname.trim() || "Host";
@@ -107,7 +106,7 @@ export class HangoutClient {
     const resp = await fetch("/api/rooms", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nickname: this.nickname, avatar, level }),
+      body: JSON.stringify({ nickname: this.nickname, avatar }),
     });
     if (!resp.ok) {
       this.patch({ phase: "ERROR", statusMessage: "Failed to create room." });

@@ -1,12 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import {
-    AVATAR_COUNT,
-    CANVAS_HEIGHT,
-    CANVAS_WIDTH,
-    WORD_LEVELS,
-    type WordLevel,
-  } from "@hangout/protocol";
+  import { AVATAR_COUNT, CANVAS_HEIGHT, CANVAS_WIDTH } from "@hangout/protocol";
   import Avatar from "./Avatar.svelte";
   import { MODES, TEAM_LABELS } from "./modes.js";
   import { playSfx } from "./sfx.js";
@@ -51,7 +45,6 @@
   let copySuccess = $state(false);
   let lobbyTab = $state<"home" | "join">("home");
   let avatarIndex = $state(0);
-  let level = $state<WordLevel>("easy");
   let soundOn = $state(true);
   let showHelp = $state(false);
   let nowTickMs = $state(Date.now());
@@ -311,29 +304,6 @@
   });
 </script>
 
-{#snippet levelPicker(
-  labelId: string,
-  current: WordLevel,
-  disabled: boolean,
-  onSelect: (lv: WordLevel) => void,
-)}
-  <span class="field-label" id={labelId}>Level</span>
-  <div class="level-row" role="radiogroup" aria-labelledby={labelId}>
-    {#each WORD_LEVELS as lv (lv)}
-      <button
-        class="level-btn level-btn--{lv}"
-        class:is-active={current === lv}
-        role="radio"
-        aria-checked={current === lv}
-        {disabled}
-        onclick={() => onSelect(lv)}
-      >
-        {lv[0]!.toUpperCase() + lv.slice(1)}
-      </button>
-    {/each}
-  </div>
-{/snippet}
-
 {#snippet helpButtons()}
   <div class="corner-actions">
     <button
@@ -408,14 +378,11 @@
           </div>
 
           {#if lobbyTab === "home"}
-            <div class="field">
-              {@render levelPicker("level-label", level, false, (lv) => (level = lv))}
-            </div>
             <button
               class="btn btn-primary btn-lg"
               onclick={() => {
                 rememberProfile();
-                client.createRoom(nicknameInput, avatarIndex, level);
+                client.createRoom(nicknameInput, avatarIndex);
               }}
             >
               Create room
@@ -733,12 +700,6 @@
                     <span class="mode-blurb">{m.blurb}</span>
                   </button>
                 {/each}
-              </div>
-
-              <div class="setup-row">
-                {@render levelPicker("room-level-label", ui.view.level, !isHost, (lv) =>
-                  client.sendControl({ t: "host_game_settings", level: lv }),
-                )}
               </div>
 
               {#if usesTeams}
