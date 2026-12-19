@@ -171,37 +171,24 @@ export function computeFloodFillSpansFromPixels(
       visited[rowOffset + cx] = 1;
     }
 
-    if (y > 0) {
-      let addedAbove = false;
+    const seedAdjacentRow = (ny: number) => {
+      let added = false;
       for (let cx = lx; cx <= rx; cx++) {
-        if (canFill(cx, y - 1)) {
-          if (!addedAbove) {
+        if (canFill(cx, ny)) {
+          if (!added) {
             stackX[sp] = cx;
-            stackY[sp] = y - 1;
+            stackY[sp] = ny;
             sp++;
-            addedAbove = true;
+            added = true;
           }
         } else {
-          addedAbove = false;
+          added = false;
         }
       }
-    }
+    };
 
-    if (y < CANVAS_HEIGHT - 1) {
-      let addedBelow = false;
-      for (let cx = lx; cx <= rx; cx++) {
-        if (canFill(cx, y + 1)) {
-          if (!addedBelow) {
-            stackX[sp] = cx;
-            stackY[sp] = y + 1;
-            sp++;
-            addedBelow = true;
-          }
-        } else {
-          addedBelow = false;
-        }
-      }
-    }
+    if (y > 0) seedAdjacentRow(y - 1);
+    if (y < CANVAS_HEIGHT - 1) seedAdjacentRow(y + 1);
   }
 
   // Extract canonical maximal row-sorted spans

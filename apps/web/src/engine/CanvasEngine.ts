@@ -67,7 +67,6 @@ interface PendingStroke {
   readonly b: number;
   readonly width: number;
   readonly points: Point[];
-  ended: boolean;
 }
 
 interface PendingFill {
@@ -563,7 +562,6 @@ export class CanvasEngine {
       b: this.color.b,
       width: this.width,
       points: [pt],
-      ended: false,
     };
     this.pendingOps.push(pending);
     this.markDirty(false, true);
@@ -646,10 +644,6 @@ export class CanvasEngine {
     const opId = this.activeLocalOpId;
     if (opId === null) return;
     this.flushUnsentBatch();
-    const pending = this.pendingOps.find(
-      (p): p is PendingStroke => p.kind === "stroke" && p.opId === opId,
-    );
-    if (pending) pending.ended = true;
 
     this.activePointerId = null;
     this.activeLocalOpId = null;
