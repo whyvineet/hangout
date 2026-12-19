@@ -1,6 +1,15 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import { CANVAS_HEIGHT, CANVAS_WIDTH } from "@hangout/protocol";
+  import {
+    AVATAR_COUNT,
+    CANVAS_HEIGHT,
+    CANVAS_WIDTH,
+    WORD_LEVELS,
+    type WordLevel,
+  } from "@hangout/protocol";
+  import Avatar from "./Avatar.svelte";
+  import { MODES, TEAM_LABELS } from "./modes.js";
+  import { playSfx } from "./sfx.js";
   import { HangoutClient, type SlowUiState } from "./client/HangoutClient.js";
   import { CanvasEngine, type DrawingTool, type RgbColor } from "./engine/CanvasEngine.js";
   import { YouTubeController } from "./engine/YouTubeController.js";
@@ -40,7 +49,11 @@
   let activeColorHex = $state("#18181b");
   let strokeWidth = $state(6);
   let copySuccess = $state(false);
-  let lobbyTab = $state<"create" | "join">("create");
+  let lobbyTab = $state<"home" | "join">("home");
+  let avatarIndex = $state(0);
+  let level = $state<WordLevel>("easy");
+  let soundOn = $state(true);
+  let showHelp = $state(false);
   let nowTickMs = $state(Date.now());
 
   let ui = $state<SlowUiState>({
@@ -74,6 +87,15 @@
     if (r) joinRoomInput = r;
     if (c) joinInviteInput = c;
     if (r || c) lobbyTab = "join";
+    try {
+      const saved = Number.parseInt(localStorage.getItem("hangout_avatar") ?? "", 10);
+      avatarIndex = Number.isInteger(saved) && saved >= 0 && saved < AVATAR_COUNT ? saved : 0;
+      const name = localStorage.getItem("hangout_nick");
+      if (name) nicknameInput = name;
+      if (localStorage.getItem("hangout_sound") === "off") soundOn = false;
+    } catch {
+      /* storage can be unavailable; defaults are fine */
+    }
 
     client = new HangoutClient((next) => {
       ui = next;
@@ -111,6 +133,36 @@
     canvasEngine?.destroy();
     ytController?.destroy();
   });
+
+  function cycleAvatar(step: number): void {
+    avatarIndex = (avatarIndex + step + AVATAR_COUNT) % AVATAR_COUNT;
+  }
+
+  function randomizeAvatar(): void {
+    avatarIndex = (avatarIndex + 1 + Math.floor(Math.random() * (AVATAR_COUNT - 1))) % AVATAR_COUNT;
+  }
+
+  function rememberProfile(): void {
+    try {
+      localStorage.setItem("hangout_avatar", String(avatarIndex));
+      localStorage.setItem("hangout_nick", nicknameInput);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function toggleSound(): void {
+    soundOn = !soundOn;
+    try {
+      localStorage.setItem("hangout_sound", soundOn ? "on" : "off");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function sfx(kind: Parameters<typeof playSfx>[0]): void {
+    if (soundOn) playSfx(kind);
+  }
 
   function selectTool(tool: DrawingTool): void {
     activeTool = tool;
@@ -196,10 +248,6 @@
     client.sendControl({ t: "sticker", stickerId, x, y });
   }
 
-  function initial(name: string): string {
-    return (name.trim()[0] ?? "?").toUpperCase();
-  }
-
   function formatTime(sec: number): string {
     return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
   }
@@ -210,83 +258,210 @@
 
   let isHost = $derived(ui.view?.hostUserId === ui.userId);
   let me = $derived(ui.view?.members.find((m) => m.userId === ui.userId) ?? null);
+  let isArtist = $derived(ui.view?.scribble?.artistUserIds.includes(ui.userId) ?? false);
   let canDraw = $derived(
-    ui.view?.mode === "HANGOUT_FREE" ||
-      (ui.view?.mode === "SCRIBBLE_DRAWING" && ui.view.scribble?.drawerUserId === ui.userId),
+    ui.view?.mode === "HANGOUT_FREE" || (ui.view?.mode === "SCRIBBLE_DRAWING" && isArtist),
+  );
+  let gameMode = $derived(ui.view?.gameMode ?? "individual");
+  let modeInfo = $derived(MODES.find((m) => m.id === gameMode) ?? MODES[0]!);
+  let usesTeams = $derived(modeInfo.teams);
+  let inLobby = $derived(ui.view?.mode === "SCRIBBLE_LOBBY");
+  let scoreboardTeams = $derived(
+    usesTeams && ui.view?.scribble ? ui.view.scribble.teamScores : null,
   );
   let isScribble = $derived(ui.view !== null && ui.view.mode !== "HANGOUT_FREE");
   let canUseGuessedChat = $derived(
     ui.view !== null &&
       (ui.view.mode === "SCRIBBLE_DRAWING" || ui.view.mode === "SCRIBBLE_ROUND_END") &&
-      (me?.solved === true || ui.view.scribble?.drawerUserId === ui.userId),
+      (me?.solved === true || isArtist),
   );
   let scribbleTimeLeftSec = $derived(
     ui.view?.scribble && ui.view.scribble.endsAtServerMs > 0
       ? Math.max(0, Math.ceil((ui.view.scribble.endsAtServerMs - nowTickMs) / 1000))
       : 0,
   );
+
+  function membersOnTeam(team: number) {
+    return (ui.view?.members ?? []).filter((m) => m.team === team);
+  }
+
+  // Sound cues, driven by what changed in the room rather than by individual messages.
+  let prevSolved = false;
+  let prevMode = "";
+  let prevLeft = 0;
+  $effect(() => {
+    const solved = me?.solved ?? false;
+    if (solved && !prevSolved) sfx("correct");
+    prevSolved = solved;
+  });
+  $effect(() => {
+    const mode = ui.view?.mode ?? "";
+    if (mode !== prevMode) {
+      if (mode === "SCRIBBLE_CHOOSING" && ui.view?.scribble?.drawerUserId === ui.userId) sfx("turn");
+      if (mode === "SCRIBBLE_ROUND_END") sfx("end");
+      prevMode = mode;
+    }
+  });
+  $effect(() => {
+    const left = scribbleTimeLeftSec;
+    if (ui.view?.mode === "SCRIBBLE_DRAWING" && left > 0 && left <= 5 && left !== prevLeft) {
+      sfx("tick");
+    }
+    prevLeft = left;
+  });
 </script>
 
+{#snippet levelPicker(
+  labelId: string,
+  current: WordLevel,
+  disabled: boolean,
+  onSelect: (lv: WordLevel) => void,
+)}
+  <span class="field-label" id={labelId}>Level</span>
+  <div class="level-row" role="radiogroup" aria-labelledby={labelId}>
+    {#each WORD_LEVELS as lv (lv)}
+      <button
+        class="level-btn level-btn--{lv}"
+        class:is-active={current === lv}
+        role="radio"
+        aria-checked={current === lv}
+        {disabled}
+        onclick={() => onSelect(lv)}
+      >
+        {lv[0]!.toUpperCase() + lv.slice(1)}
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
+{#snippet helpButtons()}
+  <div class="corner-actions">
+    <button
+      class="round-btn"
+      aria-label={soundOn ? "Turn sound off" : "Turn sound on"}
+      aria-pressed={soundOn}
+      onclick={toggleSound}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 9v6h4l5 4V5L8 9z" />
+        {#if soundOn}
+          <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" />
+        {:else}
+          <path d="M16 9l5 6M21 9l-5 6" />
+        {/if}
+      </svg>
+    </button>
+    <button class="pill-btn" onclick={() => (showHelp = true)}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01" />
+      </svg>
+      How to play
+    </button>
+  </div>
+{/snippet}
+
 {#if ui.phase === "IDLE" || ui.phase === "ERROR" || ui.phase === "KICKED"}
-  <main class="gate">
-    <div class="gate-inner">
-      <h1 class="wordmark wordmark--xl">hangout</h1>
-      <p class="gate-lede">Watch videos, doodle and play Scribble with friends in a private room.</p>
+  <main class="gate gate--lobby">
+    {@render helpButtons()}
+
+    <svg class="doodle doodle--star" viewBox="0 0 100 100" aria-hidden="true">
+      <path d="M50 8l11 27 29 3-22 19 7 29-25-15-25 15 7-29L10 38l29-3z" />
+    </svg>
+    <svg class="doodle doodle--plane" viewBox="0 0 100 100" aria-hidden="true">
+      <path d="M6 44L94 8 62 92 48 58z" /><path d="M94 8L48 58" />
+    </svg>
+    <svg class="doodle doodle--planet" viewBox="0 0 100 100" aria-hidden="true">
+      <circle cx="50" cy="50" r="26" /><path d="M8 58C4 40 80 30 92 44c6 10-30 24-60 18" />
+    </svg>
+    <svg class="doodle doodle--pencil" viewBox="0 0 100 100" aria-hidden="true">
+      <path d="M20 80l4-16L66 22a8 8 0 0 1 12 12L36 76z" /><path d="M60 28l12 12" />
+    </svg>
+
+    <div class="gate-inner gate-inner--wide">
+      <h1 class="wordmark wordmark--xl wordmark--rainbow" aria-label="hangout">
+        {#each "hangout".split("") as ch, i (i)}<span style="--i: {i}" aria-hidden="true">{ch}</span
+          >{/each}
+      </h1>
 
       {#if ui.statusMessage}
         <div class="notice" role="alert">{ui.statusMessage}</div>
       {/if}
 
-      <div class="segmented" role="tablist" aria-label="Start or join">
-        <button
-          role="tab"
-          aria-selected={lobbyTab === "create"}
-          class:is-active={lobbyTab === "create"}
-          onclick={() => (lobbyTab = "create")}>Create a room</button
-        >
-        <button
-          role="tab"
-          aria-selected={lobbyTab === "join"}
-          class:is-active={lobbyTab === "join"}
-          onclick={() => (lobbyTab = "join")}>Join a room</button
-        >
-      </div>
-
-      <div class="field">
-        <label for="nick">Your nickname</label>
-        <input id="nick" class="input" maxlength="24" bind:value={nicknameInput} />
-      </div>
-
-      {#if lobbyTab === "create"}
-        <button class="btn btn-primary btn-lg" onclick={() => client.createRoom(nicknameInput)}>
-          Create room
-        </button>
-        <p class="hint">You'll be the host and can approve who joins.</p>
-      {:else}
-        <div class="field-row">
-          <div class="field">
-            <label for="room-id">Room ID</label>
-            <input id="room-id" class="input" placeholder="a1b2c3" bind:value={joinRoomInput} />
+      <div class="card lobby-card">
+        <div class="picker">
+          <div class="picker-row">
+            <button class="round-btn round-btn--sm" aria-label="Previous mascot" onclick={() => cycleAvatar(-1)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
+            </button>
+            <div class="picker-stage"><Avatar index={avatarIndex} size={150} /></div>
+            <button class="round-btn round-btn--sm" aria-label="Next mascot" onclick={() => cycleAvatar(1)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+            </button>
           </div>
-          <div class="field">
-            <label for="inv">Invite code</label>
-            <input id="inv" class="input" placeholder="Paste code" bind:value={joinInviteInput} />
-          </div>
+          <button class="btn btn-yellow btn-sm" onclick={randomizeAvatar}>Randomize</button>
         </div>
-        <button
-          class="btn btn-primary btn-lg"
-          disabled={!joinRoomInput.trim() || !joinInviteInput.trim()}
-          onclick={() => client.joinRoom(joinRoomInput, joinInviteInput, nicknameInput)}
+
+        <div class="lobby-form">
+          <div class="field">
+            <label for="nick">Your nickname</label>
+            <input id="nick" class="input" maxlength="24" bind:value={nicknameInput} />
+          </div>
+
+          {#if lobbyTab === "home"}
+            <div class="field">
+              {@render levelPicker("level-label", level, false, (lv) => (level = lv))}
+            </div>
+            <button
+              class="btn btn-primary btn-lg"
+              onclick={() => {
+                rememberProfile();
+                client.createRoom(nicknameInput, avatarIndex, level);
+              }}
+            >
+              Create room
+            </button>
+            <button class="btn btn-mint btn-lg" onclick={() => (lobbyTab = "join")}>
+              Join room
+            </button>
+          {:else}
+            <div class="field-row">
+              <div class="field">
+                <label for="room-id">Room ID</label>
+                <input id="room-id" class="input" placeholder="a1b2c3" bind:value={joinRoomInput} />
+              </div>
+              <div class="field">
+                <label for="inv">Invite code</label>
+                <input id="inv" class="input" placeholder="Paste code" bind:value={joinInviteInput} />
+              </div>
+            </div>
+            <button
+              class="btn btn-mint btn-lg"
+              disabled={!joinRoomInput.trim() || !joinInviteInput.trim()}
+              onclick={() => {
+                rememberProfile();
+                client.joinRoom(joinRoomInput, joinInviteInput, nicknameInput, avatarIndex);
+              }}
+            >
+              Ask to join
+            </button>
+            <button class="btn btn-ghost" onclick={() => (lobbyTab = "home")}>Back</button>
+          {/if}
+        </div>
+      </div>
+
+      <p class="gate-foot">
+        <svg viewBox="0 0 24 24" aria-hidden="true"
+          ><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg
         >
-          Ask to join
-        </button>
-        <p class="hint">The host will see your request and let you in.</p>
-      {/if}
+        {lobbyTab === "join"
+          ? "The host will see your request and let you in."
+          : "Anyone can host · Invite-only rooms"}
+      </p>
     </div>
   </main>
 {:else if ui.phase === "CONNECTING" || ui.phase === "PENDING"}
   <main class="gate">
-    <div class="gate-inner gate-inner--center">
+    <div class="gate-inner gate-inner--center card">
       <span class="spinner" aria-hidden="true"></span>
       <h1 class="gate-title">{ui.phase === "PENDING" ? "Waiting for the host" : "Connecting"}</h1>
       <p class="gate-lede">{ui.statusMessage}</p>
@@ -294,6 +469,28 @@
       <button class="btn" onclick={() => client.disconnect()}>Cancel</button>
     </div>
   </main>
+{/if}
+
+{#if showHelp}
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    onclick={(e) => e.target === e.currentTarget && (showHelp = false)}
+  >
+    <div class="dialog dialog--help" role="dialog" aria-modal="true" aria-labelledby="help-title">
+      <h2 id="help-title" class="dialog-title">How to play</h2>
+      <p class="muted">
+        Hangout is a private room. Watch videos together and doodle on a shared canvas, or switch to
+        a game: one person draws a secret word and everyone else guesses it in chat.
+      </p>
+      <ul class="help-modes">
+        {#each MODES as m (m.id)}
+          <li><strong>{m.name}</strong><span>{m.blurb}</span></li>
+        {/each}
+      </ul>
+      <button class="btn btn-primary" onclick={() => (showHelp = false)}>Got it</button>
+    </div>
+  </div>
 {/if}
 
 {#if ui.phase === "ADMITTED" && !ui.enteredRoom}
@@ -312,7 +509,7 @@
 <div class="app-layout" class:is-hidden={ui.phase !== "ADMITTED"}>
   <header class="topbar">
     <div class="topbar-group">
-      <span class="wordmark">hangout</span>
+      <span class="wordmark wordmark--bar">hangout</span>
       <span class="chip" title="Room ID">
         <span class="chip-dot" class:is-live={!ui.statusMessage}></span>
         <span class="mono">{ui.roomId}</span>
@@ -337,18 +534,10 @@
             class:is-active={isScribble}
             aria-pressed={isScribble}
             onclick={() => client.sendControl({ t: "host_mode", mode: "SCRIBBLE" })}
-            >Scribble</button
+            >Game</button
           >
         </div>
-        {#if ui.view?.mode === "SCRIBBLE_LOBBY"}
-          <button
-            class="btn btn-primary btn-sm"
-            onclick={() =>
-              client.sendControl({ t: "host_scribble_start", rounds: 3, drawSeconds: 80 })}
-          >
-            Start game
-          </button>
-        {:else if ui.view?.mode === "SCRIBBLE_DRAWING" || ui.view?.mode === "SCRIBBLE_CHOOSING"}
+        {#if ui.view?.mode === "SCRIBBLE_DRAWING" || ui.view?.mode === "SCRIBBLE_CHOOSING"}
           <button
             class="btn btn-sm"
             onclick={() => client.sendControl({ t: "host_scribble_skip" })}
@@ -367,7 +556,23 @@
           {/if}
         </button>
       {/if}
-      <button class="btn btn-ghost btn-sm" onclick={() => client.disconnect()}>Leave</button>
+      <button
+        class="round-btn round-btn--sm"
+        aria-label={soundOn ? "Turn sound off" : "Turn sound on"}
+        aria-pressed={soundOn}
+        onclick={toggleSound}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 9v6h4l5 4V5L8 9z" />
+          {#if soundOn}<path d="M16 9a4 4 0 0 1 0 6" />{:else}<path d="M16 9l5 6M21 9l-5 6" />{/if}
+        </svg>
+      </button>
+      <button class="round-btn round-btn--sm" aria-label="How to play" onclick={() => (showHelp = true)}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"
+          ><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01" /></svg
+        >
+      </button>
+      <button class="btn btn-sm" onclick={() => client.disconnect()}>Leave</button>
     </div>
   </header>
 
@@ -390,7 +595,7 @@
         <h2 class="panel-title">Join requests</h2>
         {#each ui.view?.pendingKnocks ?? [] as knock (knock.userId)}
           <div class="row">
-            <span class="avatar">{initial(knock.nickname)}</span>
+            <span class="avatar-wrap"><Avatar index={knock.avatar} size={30} /></span>
             <span class="grow truncate">{knock.nickname}</span>
             <button
               class="btn btn-primary btn-sm"
@@ -424,8 +629,13 @@
         <div class="game-strip">
           <span class="game-meta">
             {ui.view.scribble.round > 0
-              ? `Round ${ui.view.scribble.round} of ${ui.view.scribble.maxRounds}`
-              : "Waiting for the host to start"}
+              ? `Round ${ui.view.scribble.round} of ${ui.view.scribble.maxRounds} · ${modeInfo.name}`
+              : modeInfo.name}
+            {#if gameMode === "steal" && ui.view.mode === "SCRIBBLE_DRAWING"}
+              <span class="stage-pill" class:is-steal={ui.view.scribble.stage === "steal"}>
+                {ui.view.scribble.stage === "steal" ? "Steal!" : "Guessing"}
+              </span>
+            {/if}
           </span>
           {#if ui.view.scribble.secretWord}
             <span class="game-word" aria-label="Your word">{ui.view.scribble.secretWord}</span>
@@ -444,7 +654,44 @@
         </div>
       {/if}
 
-      <div class="canvas-wrap">
+      {#if ui.view?.scribble && ui.view.mode !== "SCRIBBLE_LOBBY"}
+        {#if scoreboardTeams}
+          <div class="scoreboard" aria-label="Team scores">
+            <span class="team-score team-score--0">
+              <b>Mint</b>
+              {scoreboardTeams[0]}
+            </span>
+            <span class="team-score team-score--1">
+              {scoreboardTeams[1]}
+              <b>Pink</b>
+            </span>
+          </div>
+        {:else if gameMode === "coop"}
+          <div class="coop" aria-label="Shared goal">
+            <div
+              class="coop-bar"
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax={ui.view.scribble.coopGoal}
+              aria-valuenow={Math.min(ui.view.scribble.coopScore, ui.view.scribble.coopGoal)}
+            >
+              <div
+                class="coop-fill"
+                style="width: {Math.min(
+                  100,
+                  (ui.view.scribble.coopScore / Math.max(1, ui.view.scribble.coopGoal)) * 100,
+                )}%"
+              ></div>
+            </div>
+            <span class="coop-num">{ui.view.scribble.coopScore} / {ui.view.scribble.coopGoal}</span>
+          </div>
+        {/if}
+        {#if gameMode === "race" && ui.view.mode === "SCRIBBLE_DRAWING"}
+          <p class="race-note">Your team has a private board. First correct guess wins the turn.</p>
+        {/if}
+      {/if}
+
+      <div class="canvas-wrap" class:canvas-wrap--setup={inLobby}>
         <canvas bind:this={fillCanvasEl} class="canvas-layer"></canvas>
         <canvas bind:this={strokeCanvasEl} class="canvas-layer"></canvas>
         <canvas bind:this={liveCanvasEl} class="canvas-layer canvas-layer--live"></canvas>
@@ -462,7 +709,80 @@
           {/each}
         </div>
 
-        {#if ui.view?.mode === "SCRIBBLE_CHOOSING" && ui.view.scribble?.wordChoices}
+        {#if inLobby && ui.view}
+          <div class="overlay-banner overlay-banner--setup">
+            <div class="setup">
+              {#if ui.view.scribble?.result}
+                <div class="result-banner">
+                  <strong>Game over</strong>
+                  <span>{ui.view.scribble.result}</span>
+                </div>
+              {/if}
+              <h2 class="dialog-title">{isHost ? "Pick a game mode" : "Game mode"}</h2>
+              <div class="mode-grid" role="radiogroup" aria-label="Game mode">
+                {#each MODES as m (m.id)}
+                  <button
+                    class="mode-card"
+                    class:is-active={gameMode === m.id}
+                    role="radio"
+                    aria-checked={gameMode === m.id}
+                    disabled={!isHost}
+                    onclick={() => client.sendControl({ t: "host_game_settings", gameMode: m.id })}
+                  >
+                    <span class="mode-name">{m.name}</span>
+                    <span class="mode-blurb">{m.blurb}</span>
+                  </button>
+                {/each}
+              </div>
+
+              <div class="setup-row">
+                {@render levelPicker("room-level-label", ui.view.level, !isHost, (lv) =>
+                  client.sendControl({ t: "host_game_settings", level: lv }),
+                )}
+              </div>
+
+              {#if usesTeams}
+                <div class="teams">
+                  {#each [0, 1] as t (t)}
+                    <div class="team-col team-col--{t}">
+                      <div class="team-head">
+                        <b>Team {TEAM_LABELS[t]}</b>
+                        {#if me?.team !== t}
+                          <button
+                            class="btn btn-sm"
+                            onclick={() =>
+                              client.sendControl({ t: "set_team", team: t === 0 ? 0 : 1 })}
+                          >
+                            Join
+                          </button>
+                        {/if}
+                      </div>
+                      <ul>
+                        {#each membersOnTeam(t) as m (m.userId)}
+                          <li><Avatar index={m.avatar} size={22} /> {m.nickname}</li>
+                        {:else}
+                          <li class="empty">Nobody yet</li>
+                        {/each}
+                      </ul>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+
+              {#if isHost}
+                <button
+                  class="btn btn-primary btn-lg"
+                  onclick={() =>
+                    client.sendControl({ t: "host_scribble_start", rounds: 3, drawSeconds: 80 })}
+                >
+                  Start game
+                </button>
+              {:else}
+                <p class="muted">Waiting for the host to start.</p>
+              {/if}
+            </div>
+          </div>
+        {:else if ui.view?.mode === "SCRIBBLE_CHOOSING" && ui.view.scribble?.wordChoices}
           <div class="overlay-banner">
             <div class="dialog">
               <h2 class="dialog-title">Pick a word to draw</h2>
@@ -679,10 +999,15 @@
         <ul class="people">
           {#each ui.view?.members ?? [] as member (member.userId)}
             <li class:is-offline={!member.connected}>
-              <span class="avatar" class:is-drawer={member.isDrawer}>{initial(member.nickname)}</span>
+              <span class="avatar-wrap" class:is-drawer={member.isDrawer}>
+                <Avatar index={member.avatar} size={30} />
+              </span>
               <span class="grow truncate person-name">
                 {member.nickname}
                 {#if member.userId === ui.view?.hostUserId}<span class="tag">host</span>{/if}
+                {#if usesTeams && ui.view?.mode !== "HANGOUT_FREE"}<span
+                    class="tag tag--team{member.team}">{TEAM_LABELS[member.team]}</span
+                  >{/if}
                 {#if member.isDrawer}<span class="tag tag--accent">drawing</span>{/if}
                 {#if member.solved}<span class="tag tag--ok">guessed</span>{/if}
                 {#if !member.connected}<span class="tag">offline</span>{/if}
@@ -758,7 +1083,9 @@
             placeholder={chatTab === "guessed"
               ? "Message other solvers"
               : isScribble
-                ? "Type your guess"
+                ? gameMode === "race"
+                  ? "Guess for your team"
+                  : "Type your guess"
                 : "Write a message"}
             bind:value={chatInput}
           />

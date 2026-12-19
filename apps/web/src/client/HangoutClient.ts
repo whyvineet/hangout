@@ -3,6 +3,7 @@ import {
   type ClientControlMessage,
   type RoomView,
   type ServerControlMessage,
+  type WordLevel,
 } from "@hangout/protocol";
 import type { CanvasEngine } from "../engine/CanvasEngine.js";
 import type { YouTubeController } from "../engine/YouTubeController.js";
@@ -51,6 +52,7 @@ export class HangoutClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private nickname = "";
+  private avatar = 0;
   private roomId = "";
   private inviteCode = "";
   private userId = "";
@@ -96,15 +98,16 @@ export class HangoutClient {
     this.onStateChange(this.state);
   }
 
-  async createRoom(nickname: string): Promise<void> {
+  async createRoom(nickname: string, avatar: number, level: WordLevel): Promise<void> {
     this.manualClose = false;
+    this.avatar = avatar;
     this.nickname = nickname.trim() || "Host";
     this.patch({ phase: "CONNECTING", statusMessage: "Creating room..." });
 
     const resp = await fetch("/api/rooms", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nickname: this.nickname }),
+      body: JSON.stringify({ nickname: this.nickname, avatar, level }),
     });
     if (!resp.ok) {
       this.patch({ phase: "ERROR", statusMessage: "Failed to create room." });
@@ -128,8 +131,14 @@ export class HangoutClient {
     this.openSocket(false);
   }
 
-  async joinRoom(roomId: string, inviteCode: string, nickname: string): Promise<void> {
+  async joinRoom(
+    roomId: string,
+    inviteCode: string,
+    nickname: string,
+    avatar: number,
+  ): Promise<void> {
     this.manualClose = false;
+    this.avatar = avatar;
     this.roomId = roomId.trim();
     this.inviteCode = inviteCode.trim();
     this.nickname = nickname.trim() || "Guest";
@@ -201,6 +210,7 @@ export class HangoutClient {
         this.sendControl({
           t: "knock",
           protocol: PROTOCOL_VERSION,
+          avatar: this.avatar,
           nickname: this.nickname,
           inviteCode: this.inviteCode,
         });
@@ -284,21 +294,12 @@ export class HangoutClient {
         });
         return;
       case "admitted":
-        this.wasAdmitted = true;
-        this.canvasEngine?.setIdentity(msg.slot, msg.nextCounter);
-        this.syncEnginePermissions(msg.snapshot, msg.userId);
-        this.ytController?.updateServerState(msg.snapshot.youtube);
-        this.patch({
-          phase: "ADMITTED",
-          userId: msg.userId,
-          view: msg.snapshot,
-          statusMessage: "",
-        });
-        return;
       case "resume_ok":
         this.wasAdmitted = true;
         this.canvasEngine?.setIdentity(msg.slot, msg.nextCounter);
-        this.canvasEngine?.beginResume(msg.mode, msg.toSeq);
+        if (msg.t === "resume_ok") {
+          this.canvasEngine?.beginResume(msg.mode, msg.toSeq);
+        }
         this.syncEnginePermissions(msg.snapshot, msg.userId);
         this.ytController?.updateServerState(msg.snapshot.youtube);
         this.patch({
@@ -376,7 +377,7 @@ export class HangoutClient {
     if (view.mode === "HANGOUT_FREE") {
       this.canvasEngine.setPermissions(true);
     } else if (view.mode === "SCRIBBLE_DRAWING") {
-      this.canvasEngine.setPermissions(view.scribble?.drawerUserId === userId);
+      this.canvasEngine.setPermissions(view.scribble?.artistUserIds.includes(userId) ?? false);
     } else {
       this.canvasEngine.setPermissions(false);
     }
