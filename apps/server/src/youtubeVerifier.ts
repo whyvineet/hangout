@@ -1,4 +1,12 @@
 const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const MAX_TITLE_LENGTH = 80;
+const OEMBED_TIMEOUT_MS = 3000;
+
+function normalizeTitle(rawTitle: unknown): string | null {
+  if (typeof rawTitle !== "string") return null;
+  const trimmed = rawTitle.trim().slice(0, MAX_TITLE_LENGTH);
+  return trimmed || null;
+}
 
 export function extractYouTubeVideoId(input: string): string | null {
   const trimmed = input.trim();
@@ -80,12 +88,15 @@ export class YouTubeVideoVerifier implements VideoVerifier {
     if (!this.apiKey) {
       // Unauthenticated local fallback: format-valid IDs are allowed; embeddability/livestream
       // enforcement via YouTube Data API requires YOUTUBE_API_KEY.
+      const title = await this.fetchOembedTitle(videoId);
       const res: VerifyVideoResult = {
         ok: true,
         videoId,
-        title: `YouTube (${videoId})`,
+        title: title ?? `YouTube (${videoId})`,
       };
-      this.cache.set(videoId, { result: res, expiresAtMs: now + this.cacheTtlMs });
+      if (title !== null) {
+        this.cache.set(videoId, { result: res, expiresAtMs: Date.now() + this.cacheTtlMs });
+      }
       return res;
     }
 
@@ -99,6 +110,20 @@ export class YouTubeVideoVerifier implements VideoVerifier {
         }, 25);
       }
     });
+  }
+
+  private async fetchOembedTitle(videoId: string): Promise<string | null> {
+    const url = new URL("https://www.youtube.com/oembed");
+    url.searchParams.set("url", `https://www.youtube.com/watch?v=${videoId}`);
+    url.searchParams.set("format", "json");
+    try {
+      const resp = await fetch(url, { signal: AbortSignal.timeout(OEMBED_TIMEOUT_MS) });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { title?: unknown };
+      return normalizeTitle(data.title);
+    } catch {
+      return null;
+    }
   }
 
   private async flushBatch(): Promise<void> {
@@ -152,7 +177,7 @@ export class YouTubeVideoVerifier implements VideoVerifier {
           result = {
             ok: true,
             videoId: item.videoId,
-            title: meta.snippet?.title?.slice(0, 80) || `YouTube (${item.videoId})`,
+            title: normalizeTitle(meta.snippet?.title) ?? `YouTube (${item.videoId})`,
           };
         }
         this.cache.set(item.videoId, { result, expiresAtMs: now + this.cacheTtlMs });
