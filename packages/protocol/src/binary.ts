@@ -160,16 +160,6 @@ export function opIdCounter(opId: number): number {
   return opId & 0xffffff;
 }
 
-export function varintByteLength(value: number): number {
-  let v = value >>> 0;
-  let len = 1;
-  while (v >= 0x80) {
-    v >>>= 7;
-    len++;
-  }
-  return len;
-}
-
 export function zigzagEncode(n: number): number {
   const i = n | 0;
   return ((i << 1) ^ (i >> 31)) >>> 0;
@@ -560,7 +550,7 @@ export function encodeClientFrame(frame: ClientFrame): Uint8Array {
   return out;
 }
 
-export function decodeClientFrame(bytes: Uint8Array): ClientFrame {
+function openFrameReader(bytes: Uint8Array): BinaryReader {
   if (bytes.byteLength === 0) {
     throw new DecodeError("EMPTY_FRAME", "Empty binary frame");
   }
@@ -570,7 +560,11 @@ export function decodeClientFrame(bytes: Uint8Array): ClientFrame {
       `Frame size ${bytes.byteLength} exceeds ${MAX_PAYLOAD_BYTES}`,
     );
   }
-  const reader = new BinaryReader(bytes);
+  return new BinaryReader(bytes);
+}
+
+export function decodeClientFrame(bytes: Uint8Array): ClientFrame {
+  const reader = openFrameReader(bytes);
   const type = reader.readU8();
   if (type === FrameType.HYDRATE_BUNDLE || type === FrameType.OP_REJECT) {
     throw new DecodeError(
@@ -617,16 +611,7 @@ export function encodeServerFrame(frame: ServerFrame): Uint8Array {
 }
 
 export function decodeServerFrame(bytes: Uint8Array): ServerFrame {
-  if (bytes.byteLength === 0) {
-    throw new DecodeError("EMPTY_FRAME", "Empty binary frame");
-  }
-  if (bytes.byteLength > MAX_PAYLOAD_BYTES) {
-    throw new DecodeError(
-      "FRAME_TOO_LARGE",
-      `Frame size ${bytes.byteLength} exceeds ${MAX_PAYLOAD_BYTES}`,
-    );
-  }
-  const reader = new BinaryReader(bytes);
+  const reader = openFrameReader(bytes);
   const type = reader.readU8();
   if (type === FrameType.HYDRATE_BUNDLE) {
     const lastSeq = reader.readU32();

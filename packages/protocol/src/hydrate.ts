@@ -6,7 +6,6 @@ import {
   encodeVarint,
   FrameType,
   type ServerLoggedFrame,
-  varintByteLength,
 } from "./binary.js";
 import { MAX_HYDRATE_CHUNK_PAYLOAD_BYTES, MAX_PAYLOAD_BYTES } from "./limits.js";
 
@@ -89,10 +88,6 @@ export function unpackHydratePayload(payload: Uint8Array): ServerLoggedFrame[] {
     frames.push(decodeServerLoggedFrame(frameBytes));
   }
   return frames;
-}
-
-export function hydrateEntryByteLength(frameByteLength: number): number {
-  return varintByteLength(frameByteLength) + frameByteLength;
 }
 
 function concatBytes(parts: readonly Uint8Array[], totalLen: number): Uint8Array {
