@@ -3,11 +3,14 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, resolve } from "node:path";
 import {
+  AVATAR_COUNT,
   isMessageAllowedInState,
   MAX_CONTROL_JSON_BYTES,
   MAX_PAYLOAD_BYTES,
   parseClientControlMessage,
   type SocketState,
+  WORD_LEVELS,
+  type WordLevel,
 } from "@hangout/protocol";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { TokenBucketLimiter } from "./rateLimiter.js";
@@ -30,7 +33,6 @@ export interface HangoutServerHandle {
   readonly httpServer: Server;
   readonly wss: WebSocketServer;
   listen(port?: number, host?: string): Promise<{ port: number; host: string }>;
-  getRoom(roomId: string): RoomActor | undefined;
   close(): Promise<void>;
 }
 
@@ -85,32 +87,42 @@ function rawDataToUint8Array(data: RawData): Uint8Array {
   return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 }
 
-async function readJsonBody(req: IncomingMessage, maxBytes = 4096): Promise<unknown> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    req.on("data", (chunk: Buffer) => {
-      total += chunk.byteLength;
-      if (total > maxBytes) {
-        rejectPromise(new Error("BODY_TOO_LARGE"));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
+async function readJsonObjectOrReply(
+  req: IncomingMessage,
+  res: ServerResponse,
+  maxBytes = 4096,
+): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed = await new Promise<unknown>((resolvePromise, rejectPromise) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      req.on("data", (chunk: Buffer) => {
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          rejectPromise(new Error("BODY_TOO_LARGE"));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on("end", () => {
+        if (chunks.length === 0) {
+          resolvePromise({});
+          return;
+        }
+        try {
+          resolvePromise(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        } catch {
+          rejectPromise(new Error("INVALID_JSON"));
+        }
+      });
+      req.on("error", rejectPromise);
     });
-    req.on("end", () => {
-      if (chunks.length === 0) {
-        resolvePromise({});
-        return;
-      }
-      try {
-        resolvePromise(JSON.parse(Buffer.concat(chunks).toString("utf8")));
-      } catch {
-        rejectPromise(new Error("INVALID_JSON"));
-      }
-    });
-    req.on("error", rejectPromise);
-  });
+    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    sendJsonResponse(res, 400, { error: "Invalid JSON body" });
+    return null;
+  }
 }
 
 function sendJsonResponse(
@@ -200,18 +212,19 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
     }
 
     if (method === "POST" && url.pathname === "/api/rooms") {
-      let body: Record<string, unknown>;
-      try {
-        const parsed = await readJsonBody(req);
-        body =
-          typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
-      } catch {
-        sendJsonResponse(res, 400, { error: "Invalid JSON body" });
-        return;
-      }
+      const body = await readJsonObjectOrReply(req, res);
+      if (!body) return;
 
       const rawNick = typeof body.nickname === "string" ? body.nickname.trim() : "Host";
       const nickname = rawNick.slice(0, 24) || "Host";
+      const avatar =
+        typeof body.avatar === "number" &&
+        Number.isInteger(body.avatar) &&
+        body.avatar >= 0 &&
+        body.avatar < AVATAR_COUNT
+          ? body.avatar
+          : 0;
+      const level: WordLevel = WORD_LEVELS.find((l) => l === body.level) ?? "easy";
       const roomId = randomId(6);
       const inviteCode = randomId(8);
       const hostUserId = `u_${randomId(8)}`;
@@ -222,6 +235,8 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
         inviteCode,
         hostUserId,
         hostNickname: nickname,
+        hostAvatar: avatar,
+        level,
         videoVerifier,
         ...(options.hostGraceMs !== undefined ? { hostGraceMs: options.hostGraceMs } : {}),
         ...(options.idleStrokeTimeoutMs !== undefined
@@ -258,15 +273,8 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
         return;
       }
 
-      let body: Record<string, unknown>;
-      try {
-        const parsed = await readJsonBody(req);
-        body =
-          typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
-      } catch {
-        sendJsonResponse(res, 400, { error: "Invalid JSON body" });
-        return;
-      }
+      const body = await readJsonObjectOrReply(req, res);
+      if (!body) return;
 
       const cookies = parseCookies(req.headers.cookie);
       const existingToken = cookies[COOKIE_NAME];
@@ -473,6 +481,7 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
             parsed.msg.protocol,
             parsed.msg.nickname,
             parsed.msg.inviteCode,
+            parsed.msg.avatar ?? 0,
           );
         } else if (parsed.msg.t === "resume") {
           room.handleResume(userId, wrapper, parsed.msg.protocol, parsed.msg.lastSeq);
@@ -514,9 +523,6 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
       const addr = httpServer.address();
       boundPort = typeof addr === "object" && addr ? addr.port : port;
       return { port: boundPort, host };
-    },
-    getRoom(roomId: string) {
-      return rooms.get(roomId);
     },
     async close() {
       clearInterval(pingTimer);
