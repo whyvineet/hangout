@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import { AVATAR_COUNT, CANVAS_HEIGHT, CANVAS_WIDTH } from "@hangout/protocol";
   import Avatar from "./Avatar.svelte";
   import { MODES, TEAM_LABELS } from "./modes.js";
   import { playSfx } from "./sfx.js";
-  import { HangoutClient, type SlowUiState } from "./client/HangoutClient.js";
+  import { HangoutClient, type ChatEntry, type SlowUiState } from "./client/HangoutClient.js";
   import { CanvasEngine, type DrawingTool, type RgbColor } from "./engine/CanvasEngine.js";
   import { YouTubeController } from "./engine/YouTubeController.js";
 
@@ -38,6 +38,7 @@
   let chatInput = $state("");
   let ytInput = $state("");
   let chatTab = $state<"public" | "guessed">("public");
+  let showStickers = $state(false);
   let showKnockDrawer = $state(false);
   let activeTool = $state<DrawingTool>("pen");
   let activeColorHex = $state("#18181b");
@@ -66,7 +67,11 @@
   let fillCanvasEl!: HTMLCanvasElement;
   let strokeCanvasEl!: HTMLCanvasElement;
   let liveCanvasEl!: HTMLCanvasElement;
-  let ytHostEl!: HTMLDivElement;
+  // Only set while the hangout-zone player is mounted; the controller lives and dies with it.
+  let ytHostEl = $state<HTMLDivElement | null>(null);
+  let chatLogEl = $state<HTMLDivElement | null>(null);
+  // Follow new messages only while the reader is already at the bottom, like a messaging app.
+  let stickToBottom = true;
 
   let client: HangoutClient;
   let canvasEngine: CanvasEngine | null = null;
@@ -101,19 +106,7 @@
       onFatalHydrateError: (msg) => client.handleFatalHydrateError(msg),
     });
 
-    ytController = new YouTubeController(ytHostEl, {
-      sendPing: (clientTimeMs) => client.sendControl({ t: "ping", clientTimeMs }),
-      reportEvent: (event, videoId, errorCode) =>
-        client.sendControl({
-          t: "yt_report",
-          event,
-          videoId,
-          ...(errorCode !== undefined ? { errorCode } : {}),
-        }),
-      onMutedFallbackChanged: (muted) => client.setMutedFallback(muted),
-    });
-
-    client.attachEngines(canvasEngine, ytController);
+    client.attachEngines(canvasEngine, null);
 
     countdownTimer = setInterval(() => {
       nowTickMs = Date.now();
@@ -124,7 +117,6 @@
     if (countdownTimer) clearInterval(countdownTimer);
     client?.disconnect();
     canvasEngine?.destroy();
-    ytController?.destroy();
   });
 
   function cycleAvatar(step: number): void {
@@ -220,7 +212,8 @@
     const text = chatInput.trim();
     if (!text) return;
     chatInput = "";
-    if (chatTab === "guessed") {
+    stickToBottom = true;
+    if (activeChatTab === "guessed") {
       client.sendControl({ t: "guessed_chat", text });
     } else {
       client.sendControl({ t: "chat", text });
@@ -249,6 +242,58 @@
     return STICKERS.find((s) => s.id === id)?.emoji ?? "✨";
   }
 
+  // ---- Chat presentation (grouped message thread) ----
+
+  type ChatRow =
+    | { kind: "day"; key: string; label: string }
+    | { kind: "note"; key: string; entry: ChatEntry }
+    | { kind: "msg"; key: string; entry: ChatEntry; mine: boolean; first: boolean };
+
+  const NAME_COLORS = [
+    "#6d3df0",
+    "#d6336c",
+    "#0f8f66",
+    "#c2570c",
+    "#0b7fb8",
+    "#a16207",
+    "#4f46e5",
+    "#c0262d",
+  ] as const;
+
+  // Stable per-person colour so each sender is recognisable at a glance.
+  function nameColor(userId: string | undefined): string {
+    let h = 0;
+    for (const ch of userId ?? "") h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return NAME_COLORS[h % NAME_COLORS.length]!;
+  }
+
+  function formatClock(ts: number): string {
+    return new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+
+  function dayLabel(ts: number): string {
+    const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const days = Math.round((startOfDay(new Date()) - startOfDay(new Date(ts))) / 86_400_000);
+    if (days === 0) return "Today";
+    if (days === 1) return "Yesterday";
+    return new Date(ts).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+  }
+
+  function memberAvatar(userId: string | undefined): number | null {
+    const member = ui.view?.members.find((m) => m.userId === userId);
+    return member ? member.avatar : null;
+  }
+
+  function onChatScroll(): void {
+    if (!chatLogEl) return;
+    stickToBottom = chatLogEl.scrollHeight - chatLogEl.scrollTop - chatLogEl.clientHeight < 80;
+  }
+
+  function selectChatTab(tab: "public" | "guessed"): void {
+    chatTab = tab;
+    stickToBottom = true;
+  }
+
   let isHost = $derived(ui.view?.hostUserId === ui.userId);
   let me = $derived(ui.view?.members.find((m) => m.userId === ui.userId) ?? null);
   let isArtist = $derived(ui.view?.scribble?.artistUserIds.includes(ui.userId) ?? false);
@@ -263,11 +308,49 @@
     usesTeams && ui.view?.scribble ? ui.view.scribble.teamScores : null,
   );
   let isScribble = $derived(ui.view !== null && ui.view.mode !== "HANGOUT_FREE");
+  // The YouTube player is a hangout-zone feature: it is mounted only here and torn down in games.
+  let inHangout = $derived(ui.view?.mode === "HANGOUT_FREE");
   let canUseGuessedChat = $derived(
     ui.view !== null &&
       (ui.view.mode === "SCRIBBLE_DRAWING" || ui.view.mode === "SCRIBBLE_ROUND_END") &&
       (me?.solved === true || isArtist),
   );
+  // The Solvers tab only exists while the player can use it; otherwise everyone sees public chat.
+  let activeChatTab = $derived(canUseGuessedChat ? chatTab : "public");
+  let chatSubtitle = $derived(
+    [
+      "You",
+      ...(ui.view?.members ?? []).filter((m) => m.userId !== ui.userId).map((m) => m.nickname),
+    ].join(", "),
+  );
+  let chatRows = $derived.by((): ChatRow[] => {
+    const entries = activeChatTab === "guessed" ? ui.guessedChat : ui.publicChat;
+    const rows: ChatRow[] = [];
+    let prevDay = "";
+    let prev: ChatEntry | null = null;
+    for (const entry of entries) {
+      const day = new Date(entry.ts).toDateString();
+      if (day !== prevDay) {
+        rows.push({ kind: "day", key: `day-${day}`, label: dayLabel(entry.ts) });
+        prevDay = day;
+        prev = null;
+      }
+      if (entry.channel === "system" || entry.channel === "whisper") {
+        rows.push({ kind: "note", key: entry.id, entry });
+        prev = null;
+        continue;
+      }
+      rows.push({
+        kind: "msg",
+        key: entry.id,
+        entry,
+        mine: entry.userId === ui.userId,
+        first: prev === null || prev.userId !== entry.userId,
+      });
+      prev = entry;
+    }
+    return rows;
+  });
   let scribbleTimeLeftSec = $derived(
     ui.view?.scribble && ui.view.scribble.endsAtServerMs > 0
       ? Math.max(0, Math.ceil((ui.view.scribble.endsAtServerMs - nowTickMs) / 1000))
@@ -277,6 +360,46 @@
   function membersOnTeam(team: number) {
     return (ui.view?.members ?? []).filter((m) => m.team === team);
   }
+
+  $effect(() => {
+    const el = chatLogEl;
+    if (!el || chatRows.length === 0) return;
+    if (stickToBottom) el.scrollTop = el.scrollHeight;
+  });
+
+  // Player lifecycle: one controller per mounted player element. Leaving the hangout zone removes
+  // the element, which destroys the controller (stops audio, clock pings and sync timers).
+  $effect(() => {
+    const host = ytHostEl;
+    if (!host) return;
+    return untrack(() => {
+      const controller = new YouTubeController(host, {
+        sendPing: (clientTimeMs) => client.sendControl({ t: "ping", clientTimeMs }),
+        reportEvent: (event, videoId, errorCode) =>
+          client.sendControl({
+            t: "yt_report",
+            event,
+            videoId,
+            ...(errorCode !== undefined ? { errorCode } : {}),
+          }),
+        onMutedFallbackChanged: (muted) => client.setMutedFallback(muted),
+      });
+      ytController = controller;
+      client.attachEngines(canvasEngine, controller);
+      // A fresh controller starts muted unless told the person already interacted with the room.
+      if (ui.enteredRoom) controller.unlockAudio();
+      if (ui.view) controller.updateServerState(ui.view.youtube);
+
+      return () => {
+        controller.destroy();
+        if (ytController === controller) {
+          ytController = null;
+          client.attachEngines(canvasEngine, null);
+        }
+        client.setMutedFallback(false);
+      };
+    });
+  });
 
   // Sound cues, driven by what changed in the room rather than by individual messages.
   let prevSolved = false;
@@ -303,6 +426,21 @@
     prevLeft = left;
   });
 </script>
+
+{#snippet stickerLayer()}
+  <div class="sticker-layer">
+    {#each ui.stickers as sticker (sticker.id)}
+      <div
+        class="sticker-item"
+        style="left: {(sticker.x / CANVAS_WIDTH) * 100}%; top: {(sticker.y / CANVAS_HEIGHT) *
+          100}%;"
+      >
+        <span class="sticker-emoji">{stickerEmoji(sticker.stickerId)}</span>
+        <span class="sticker-author">{sticker.nickname}</span>
+      </div>
+    {/each}
+  </div>
+{/snippet}
 
 {#snippet helpButtons()}
   <div class="corner-actions">
@@ -447,7 +585,7 @@
     <div class="dialog dialog--help" role="dialog" aria-modal="true" aria-labelledby="help-title">
       <h2 id="help-title" class="dialog-title">How to play</h2>
       <p class="muted">
-        Hangout is a private room. Watch videos together and doodle on a shared canvas, or switch to
+        Hangout is a private room. Watch videos together, or switch to
         a game: one person draws a secret word and everyone else guesses it in chat.
       </p>
       <ul class="help-modes">
@@ -472,7 +610,8 @@
   </div>
 {/if}
 
-<!-- Workspace stays mounted so the 3 canvases and single root YouTube IFrame never reparent -->
+<!-- Workspace stays mounted so the 3 canvases never reparent. The YouTube player is mounted only
+     in the hangout zone. -->
 <div class="app-layout" class:is-hidden={ui.phase !== "ADMITTED"}>
   <header class="topbar">
     <div class="topbar-group">
@@ -543,54 +682,137 @@
     </div>
   </header>
 
-  {#if ui.statusMessage || ui.mutedFallback}
+  {#if ui.statusMessage}
     <div class="strip">
-      {#if ui.statusMessage}
-        <div class="notice grow">{ui.statusMessage}</div>
-      {/if}
-      {#if ui.mutedFallback}
-        <button class="btn btn-primary btn-sm" onclick={() => ytController?.unlockAudio()}>
-          Turn on sound
-        </button>
-      {/if}
-    </div>
-  {/if}
-
-  {#if isHost && showKnockDrawer && (ui.view?.pendingKnocks.length ?? 0) > 0}
-    <div class="strip">
-      <div class="panel knocks">
-        <h2 class="panel-title">Join requests</h2>
-        {#each ui.view?.pendingKnocks ?? [] as knock (knock.userId)}
-          <div class="row">
-            <span class="avatar-wrap"><Avatar index={knock.avatar} size={30} /></span>
-            <span class="grow truncate">{knock.nickname}</span>
-            <button
-              class="btn btn-primary btn-sm"
-              onclick={() => client.sendControl({ t: "host_approve", userId: knock.userId })}
-            >
-              Let in
-            </button>
-            <button
-              class="btn btn-sm"
-              onclick={() =>
-                client.sendControl({ t: "host_reject", userId: knock.userId, deny: false })}
-            >
-              Decline
-            </button>
-            <button
-              class="btn btn-ghost btn-sm text-danger"
-              onclick={() =>
-                client.sendControl({ t: "host_reject", userId: knock.userId, deny: true })}
-            >
-              Block
-            </button>
-          </div>
-        {/each}
-      </div>
+      <div class="notice grow">{ui.statusMessage}</div>
     </div>
   {/if}
 
   <main class="workspace-grid">
+    <aside class="sidebar sidebar--left">
+      {#if isHost && showKnockDrawer && (ui.view?.pendingKnocks.length ?? 0) > 0}
+        <section class="panel knocks">
+          <h2 class="panel-title">
+            Join requests <span class="count">{ui.view?.pendingKnocks.length ?? 0}</span>
+          </h2>
+          <ul class="knocks-list">
+            {#each ui.view?.pendingKnocks ?? [] as knock (knock.userId)}
+              <li class="knock-item">
+                <div class="row">
+                  <span class="avatar-wrap"><Avatar index={knock.avatar} size={28} /></span>
+                  <span class="grow truncate person-name">{knock.nickname}</span>
+                </div>
+                <div class="knock-actions">
+                  <button
+                    class="btn btn-primary btn-sm"
+                    onclick={() => client.sendControl({ t: "host_approve", userId: knock.userId })}
+                  >
+                    Let in
+                  </button>
+                  <button
+                    class="btn btn-sm"
+                    onclick={() =>
+                      client.sendControl({ t: "host_reject", userId: knock.userId, deny: false })}
+                  >
+                    Decline
+                  </button>
+                  <button
+                    class="btn btn-ghost btn-sm text-danger"
+                    onclick={() =>
+                      client.sendControl({ t: "host_reject", userId: knock.userId, deny: true })}
+                  >
+                    Block
+                  </button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+
+      <section class="panel people-panel">
+        <h2 class="panel-title">
+          People <span class="count">{ui.view?.members.length ?? 0}</span>
+        </h2>
+        <ul class="people">
+          {#each ui.view?.members ?? [] as member (member.userId)}
+            <li class:is-offline={!member.connected} class:is-drawer-row={member.isDrawer}>
+              <span class="avatar-wrap" class:is-drawer={member.isDrawer}>
+                <Avatar index={member.avatar} size={30} />
+              </span>
+              <span class="grow truncate person-name">
+                {member.nickname}
+                {#if member.userId === ui.view?.hostUserId}<span class="tag">host</span>{/if}
+                {#if usesTeams && ui.view?.mode !== "HANGOUT_FREE"}<span
+                    class="tag tag--team{member.team}">{TEAM_LABELS[member.team]}</span
+                  >{/if}
+                {#if member.isDrawer}<span class="tag tag--accent">drawing</span>{/if}
+                {#if member.solved}<span class="tag tag--ok">guessed</span>{/if}
+                {#if !member.connected}<span class="tag">offline</span>{/if}
+              </span>
+              {#if isScribble}<span class="score mono">{member.score}</span>{/if}
+              {#if isHost && member.userId !== ui.userId}
+                <button
+                  class="icon-btn kick"
+                  title="Remove {member.nickname}"
+                  aria-label="Remove {member.nickname}"
+                  onclick={() =>
+                    client.sendControl({ t: "host_kick", userId: member.userId, ban: false })}
+                >
+                  ×
+                </button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
+
+      {#if inHangout}
+        <section class="panel queue-panel">
+          <h2 class="panel-title">
+            Up next <span class="count">{ui.view?.youtube.queue.length ?? 0}</span>
+          </h2>
+
+          <form class="row queue-add" onsubmit={sendYtAdd}>
+            <input
+              class="input grow"
+              placeholder="Paste YouTube link"
+              aria-label="YouTube link or ID"
+              bind:value={ytInput}
+            />
+            <button class="btn btn-primary btn-sm" type="submit" disabled={!ytInput.trim()}>
+              Add
+            </button>
+          </form>
+
+          {#if (ui.view?.youtube.queue.length ?? 0) > 0}
+            <ul class="queue-list">
+              {#each ui.view?.youtube.queue ?? [] as item, i (item.id)}
+                <li class="queue-item">
+                  <span class="queue-index mono">{i + 1}</span>
+                  <div class="queue-info grow">
+                    <span class="queue-item-title truncate">{item.title}</span>
+                    <span class="queue-by truncate">Added by {item.addedByNickname}</span>
+                  </div>
+                  {#if isHost || item.addedByUserId === ui.userId}
+                    <button
+                      class="icon-btn"
+                      aria-label="Remove {item.title}"
+                      onclick={() => client.sendControl({ t: "yt_remove", queueItemId: item.id })}
+                    >
+                      ×
+                    </button>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {:else}
+            <p class="queue-empty">Queue is empty. Add a link above to line up videos.</p>
+          {/if}
+        </section>
+      {/if}
+    </aside>
+
     <section class="stage-col">
       {#if ui.view?.scribble}
         <div class="game-strip">
@@ -658,23 +880,84 @@
         {/if}
       {/if}
 
-      <div class="canvas-wrap" class:canvas-wrap--setup={inLobby}>
+      {#if inHangout}
+        <section class="yt-section yt-stage">
+          <div class="yt-frame-box">
+            <div bind:this={ytHostEl}></div>
+            {#if !ui.view?.youtube.videoId}
+              <div class="yt-empty">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="3" y="5" width="18" height="14" rx="3" />
+                  <path d="M10 9.5l5 2.5-5 2.5z" />
+                </svg>
+                <strong>Nothing playing yet</strong>
+                <span>Paste a YouTube link in Up next to watch together.</span>
+              </div>
+            {/if}
+            {@render stickerLayer()}
+          </div>
+
+          <div class="yt-meta">
+            <span
+              class="yt-status"
+              class:is-playing={Boolean(ui.view?.youtube.videoId && ui.view?.youtube.isPlaying)}
+              aria-hidden="true"
+            ></span>
+            <div class="yt-title truncate">
+              {ui.view?.youtube.title ?? "Nothing playing yet"}
+            </div>
+            {#if ui.mutedFallback}
+              <button class="btn btn-yellow btn-sm" onclick={() => ytController?.unlockAudio()}>
+                Turn on sound
+              </button>
+            {/if}
+            {#if isHost}
+              <div class="yt-controls">
+                <button
+                  class="tool"
+                  class:is-active={Boolean(ui.view?.youtube.videoId && ui.view?.youtube.isPlaying)}
+                  title="Play"
+                  aria-label="Play"
+                  disabled={!ui.view?.youtube.videoId && (ui.view?.youtube.queue.length ?? 0) === 0}
+                  onclick={() => client.sendControl({ t: "yt_control", action: "play" })}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z" /></svg>
+                </button>
+                <button
+                  class="tool"
+                  class:is-active={Boolean(ui.view?.youtube.videoId && !ui.view?.youtube.isPlaying)}
+                  title="Pause"
+                  aria-label="Pause"
+                  disabled={!ui.view?.youtube.videoId}
+                  onclick={() => client.sendControl({ t: "yt_control", action: "pause" })}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"
+                    ><path d="M8 5v14M16 5v14" /></svg
+                  >
+                </button>
+                <button
+                  class="tool"
+                  title="Next video"
+                  aria-label="Next video"
+                  disabled={!ui.view?.youtube.videoId && (ui.view?.youtube.queue.length ?? 0) === 0}
+                  onclick={() => client.sendControl({ t: "yt_control", action: "next" })}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"
+                    ><path d="M6 5l9 7-9 7z" /><path d="M18 5v14" /></svg
+                  >
+                </button>
+              </div>
+            {/if}
+          </div>
+        </section>
+      {/if}
+
+      <div class="canvas-wrap" class:canvas-wrap--setup={inLobby} hidden={inHangout}>
         <canvas bind:this={fillCanvasEl} class="canvas-layer"></canvas>
         <canvas bind:this={strokeCanvasEl} class="canvas-layer"></canvas>
         <canvas bind:this={liveCanvasEl} class="canvas-layer canvas-layer--live"></canvas>
 
-        <div class="sticker-layer">
-          {#each ui.stickers as sticker (sticker.id)}
-            <div
-              class="sticker-item"
-              style="left: {(sticker.x / CANVAS_WIDTH) * 100}%; top: {(sticker.y / CANVAS_HEIGHT) *
-                100}%;"
-            >
-              <span class="sticker-emoji">{stickerEmoji(sticker.stickerId)}</span>
-              <span class="sticker-author">{sticker.nickname}</span>
-            </div>
-          {/each}
-        </div>
+        {@render stickerLayer()}
 
         {#if inLobby && ui.view}
           <div class="overlay-banner overlay-banner--setup">
@@ -781,276 +1064,219 @@
         {/if}
       </div>
 
-      <div class="toolbar" class:is-disabled={!canDraw} role="toolbar" aria-label="Drawing tools">
-        <div class="tool-group">
-          <button
-            class="tool"
-            class:is-active={activeTool === "pen"}
-            aria-pressed={activeTool === "pen"}
-            title="Pen"
-            aria-label="Pen"
-            disabled={!canDraw}
-            onclick={() => selectTool("pen")}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"
-              ><path d="M4 20l4-1L19.5 7.5a2.1 2.1 0 0 0-3-3L5 16l-1 4z" /><path d="M14.5 6.5l3 3" /></svg
-            >
-          </button>
-          <button
-            class="tool"
-            class:is-active={activeTool === "fill"}
-            aria-pressed={activeTool === "fill"}
-            title="Fill"
-            aria-label="Fill"
-            disabled={!canDraw}
-            onclick={() => selectTool("fill")}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"
-              ><path d="M5 11l6-6 8 8-6 6a2 2 0 0 1-2.8 0L5 13.8A2 2 0 0 1 5 11z" /><path
-                d="M20 18.5c0 1-.8 1.8-1.5 1.8s-1.5-.8-1.5-1.8 1.5-3 1.5-3 1.5 2 1.5 3z"
-              /></svg
-            >
-          </button>
-        </div>
-
-        <div class="tool-group swatches" role="group" aria-label="Colors">
-          {#each PALETTE as swatch (swatch.hex)}
+      {#if !inHangout}
+        <div class="toolbar" class:is-disabled={!canDraw} role="toolbar" aria-label="Drawing tools">
+          <div class="tool-group">
             <button
-              class="swatch"
-              class:is-active={activeColorHex === swatch.hex}
-              class:swatch--light={swatch.hex === "#ffffff"}
-              style="--c: {swatch.hex};"
-              aria-label={swatch.name}
-              title={swatch.name}
+              class="tool"
+              class:is-active={activeTool === "pen"}
+              aria-pressed={activeTool === "pen"}
+              title="Pen"
+              aria-label="Pen"
               disabled={!canDraw}
-              onclick={() => selectColor(swatch.rgb, swatch.hex)}
-            ></button>
-          {/each}
-          <label class="swatch swatch--custom" title="Custom color">
-            <input
-              type="color"
-              value={activeColorHex}
-              disabled={!canDraw}
-              oninput={onColorInputChange}
-              aria-label="Custom color"
-            />
-          </label>
-        </div>
-
-        <label class="size">
-          <span class="size-dot" style="--s: {Math.max(4, Math.min(18, strokeWidth / 2.5))}px"
-          ></span>
-          <input
-            type="range"
-            min="1"
-            max="64"
-            value={strokeWidth}
-            disabled={!canDraw}
-            aria-label="Brush size"
-            oninput={onWidthInput}
-          />
-          <span class="size-num mono">{strokeWidth}</span>
-        </label>
-
-        <div class="tool-group">
-          <button
-            class="tool"
-            title="Undo"
-            aria-label="Undo"
-            disabled={!canDraw}
-            onclick={() => canvasEngine?.undoLatest()}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"
-              ><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></svg
+              onclick={() => selectTool("pen")}
             >
-          </button>
-          {#if isHost || (ui.view?.mode === "SCRIBBLE_DRAWING" && canDraw)}
-            <button
-              class="tool tool--text"
-              title="Clear the canvas"
-              onclick={() => canvasEngine?.clearCanvas()}
-            >
-              Clear
+              <svg viewBox="0 0 24 24" aria-hidden="true"
+                ><path d="M4 20l4-1L19.5 7.5a2.1 2.1 0 0 0-3-3L5 16l-1 4z" /><path d="M14.5 6.5l3 3" /></svg
+              >
             </button>
-          {/if}
+            <button
+              class="tool"
+              class:is-active={activeTool === "fill"}
+              aria-pressed={activeTool === "fill"}
+              title="Fill"
+              aria-label="Fill"
+              disabled={!canDraw}
+              onclick={() => selectTool("fill")}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"
+                ><path d="M5 11l6-6 8 8-6 6a2 2 0 0 1-2.8 0L5 13.8A2 2 0 0 1 5 11z" /><path
+                  d="M20 18.5c0 1-.8 1.8-1.5 1.8s-1.5-.8-1.5-1.8 1.5-3 1.5-3 1.5 2 1.5 3z"
+                /></svg
+              >
+            </button>
+          </div>
+
+          <div class="tool-group swatches" role="group" aria-label="Colors">
+            {#each PALETTE as swatch (swatch.hex)}
+              <button
+                class="swatch"
+                class:is-active={activeColorHex === swatch.hex}
+                class:swatch--light={swatch.hex === "#ffffff"}
+                style="--c: {swatch.hex};"
+                aria-label={swatch.name}
+                title={swatch.name}
+                disabled={!canDraw}
+                onclick={() => selectColor(swatch.rgb, swatch.hex)}
+              ></button>
+            {/each}
+            <label class="swatch swatch--custom" title="Custom color">
+              <input
+                type="color"
+                value={activeColorHex}
+                disabled={!canDraw}
+                oninput={onColorInputChange}
+                aria-label="Custom color"
+              />
+            </label>
+          </div>
+
+          <label class="size">
+            <span class="size-dot" style="--s: {Math.max(4, Math.min(18, strokeWidth / 2.5))}px"
+            ></span>
+            <input
+              type="range"
+              min="1"
+              max="64"
+              value={strokeWidth}
+              disabled={!canDraw}
+              aria-label="Brush size"
+              oninput={onWidthInput}
+            />
+            <span class="size-num mono">{strokeWidth}</span>
+          </label>
+
+          <div class="tool-group">
+            <button
+              class="tool"
+              title="Undo"
+              aria-label="Undo"
+              disabled={!canDraw}
+              onclick={() => canvasEngine?.undoLatest()}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"
+                ><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></svg
+              >
+            </button>
+            {#if isHost || (ui.view?.mode === "SCRIBBLE_DRAWING" && canDraw)}
+              <button
+                class="tool tool--text"
+                title="Clear the canvas"
+                onclick={() => canvasEngine?.clearCanvas()}
+              >
+                Clear
+              </button>
+            {/if}
+          </div>
         </div>
-      </div>
+      {/if}
     </section>
 
-    <aside class="sidebar">
-      <!-- Single root-mounted YouTube player; docked solely via CSS classes -->
-      <section class="yt-section" class:yt-section--mini={isScribble}>
-        <div class="yt-frame-box">
-          <div bind:this={ytHostEl}></div>
-        </div>
-
-        <div class="yt-meta">
-          <div class="yt-title truncate">
-            {ui.view?.youtube.title ?? "Nothing playing yet"}
+    <aside class="sidebar sidebar--right">
+      <section class="panel chat-box chat-thread">
+        <header class="chat-head">
+          <span class="chat-group-avatar" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <circle cx="9" cy="8" r="3.2" /><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5" />
+              <circle cx="17" cy="9" r="2.4" /><path d="M16.5 13.8c2.6 0 4.5 1.7 4.5 4.2" />
+            </svg>
+          </span>
+          <div class="chat-head-text">
+            <div class="chat-title truncate">{isScribble ? "Guesses & chat" : "Room chat"}</div>
+            <div class="chat-sub truncate">{chatSubtitle}</div>
           </div>
-          {#if isHost}
-            <div class="yt-controls">
-              <button
-                class="tool"
-                title="Play"
-                aria-label="Play"
-                onclick={() => client.sendControl({ t: "yt_control", action: "play" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z" /></svg>
-              </button>
-              <button
-                class="tool"
-                title="Pause"
-                aria-label="Pause"
-                onclick={() => client.sendControl({ t: "yt_control", action: "pause" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true"
-                  ><path d="M8 5v14M16 5v14" /></svg
-                >
-              </button>
-              <button
-                class="tool"
-                title="Next video"
-                aria-label="Next video"
-                onclick={() => client.sendControl({ t: "yt_control", action: "next" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true"
-                  ><path d="M6 5l9 7-9 7z" /><path d="M18 5v14" /></svg
-                >
-              </button>
-            </div>
-          {/if}
-        </div>
+        </header>
 
-        <form class="row" onsubmit={sendYtAdd}>
-          <input
-            class="input grow"
-            placeholder="Add a YouTube link"
-            aria-label="YouTube link or ID"
-            bind:value={ytInput}
-          />
-          <button class="btn btn-sm" type="submit">Add</button>
-        </form>
-
-        {#if (ui.view?.youtube.queue.length ?? 0) > 0}
-          <ul class="queue-list">
-            {#each ui.view?.youtube.queue ?? [] as item (item.id)}
-              <li class="queue-item">
-                <span class="grow truncate">{item.title}</span>
-                <span class="queue-by truncate">{item.addedByNickname}</span>
-                {#if isHost || item.addedByUserId === ui.userId}
-                  <button
-                    class="icon-btn"
-                    aria-label="Remove {item.title}"
-                    onclick={() => client.sendControl({ t: "yt_remove", queueItemId: item.id })}
-                  >
-                    ×
-                  </button>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </section>
-
-      <section class="panel">
-        <h2 class="panel-title">
-          People <span class="count">{ui.view?.members.length ?? 0}</span>
-        </h2>
-        <ul class="people">
-          {#each ui.view?.members ?? [] as member (member.userId)}
-            <li class:is-offline={!member.connected}>
-              <span class="avatar-wrap" class:is-drawer={member.isDrawer}>
-                <Avatar index={member.avatar} size={30} />
-              </span>
-              <span class="grow truncate person-name">
-                {member.nickname}
-                {#if member.userId === ui.view?.hostUserId}<span class="tag">host</span>{/if}
-                {#if usesTeams && ui.view?.mode !== "HANGOUT_FREE"}<span
-                    class="tag tag--team{member.team}">{TEAM_LABELS[member.team]}</span
-                  >{/if}
-                {#if member.isDrawer}<span class="tag tag--accent">drawing</span>{/if}
-                {#if member.solved}<span class="tag tag--ok">guessed</span>{/if}
-                {#if !member.connected}<span class="tag">offline</span>{/if}
-              </span>
-              {#if isScribble}<span class="score mono">{member.score}</span>{/if}
-              {#if isHost && member.userId !== ui.userId}
-                <button
-                  class="icon-btn kick"
-                  title="Remove {member.nickname}"
-                  aria-label="Remove {member.nickname}"
-                  onclick={() =>
-                    client.sendControl({ t: "host_kick", userId: member.userId, ban: false })}
-                >
-                  ×
-                </button>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      </section>
-
-      <section class="panel chat-box">
-        <div class="chat-tabs" role="tablist">
-          <button
-            role="tab"
-            aria-selected={chatTab === "public"}
-            class:is-active={chatTab === "public"}
-            onclick={() => (chatTab = "public")}
-          >
-            {isScribble ? "Guesses & chat" : "Chat"}
-          </button>
-          {#if canUseGuessedChat}
+        {#if canUseGuessedChat}
+          <div class="chat-tabs" role="tablist">
             <button
               role="tab"
-              aria-selected={chatTab === "guessed"}
-              class:is-active={chatTab === "guessed"}
-              onclick={() => (chatTab = "guessed")}
+              aria-selected={activeChatTab === "public"}
+              class:is-active={activeChatTab === "public"}
+              onclick={() => selectChatTab("public")}
+            >
+              Everyone
+            </button>
+            <button
+              role="tab"
+              aria-selected={activeChatTab === "guessed"}
+              class:is-active={activeChatTab === "guessed"}
+              onclick={() => selectChatTab("guessed")}
             >
               Solvers
             </button>
-          {/if}
-        </div>
+          </div>
+        {/if}
 
-        <div class="chat-log" aria-live="polite">
-          {#each chatTab === "guessed" ? ui.guessedChat : ui.publicChat as entry (entry.id)}
-            <div
-              class="chat-line"
-              class:chat-line--system={entry.channel === "system"}
-              class:chat-line--whisper={entry.channel === "whisper"}
-              class:chat-line--guessed={entry.channel === "guessed"}
-            >
-              {#if entry.nickname}<strong>{entry.nickname}</strong>{/if}
-              {entry.text}
-            </div>
+        <div class="chat-log" bind:this={chatLogEl} onscroll={onChatScroll} aria-live="polite">
+          {#each chatRows as row (row.key)}
+            {#if row.kind === "day"}
+              <div class="chat-day"><span>{row.label}</span></div>
+            {:else if row.kind === "note"}
+              <div class="chat-note" class:chat-note--whisper={row.entry.channel === "whisper"}>
+                <span>{row.entry.text}</span>
+              </div>
+            {:else}
+              {@const avatar = memberAvatar(row.entry.userId)}
+              <div class="chat-msg" class:chat-msg--mine={row.mine} class:chat-msg--first={row.first}>
+                {#if !row.mine}
+                  <span class="chat-avatar">
+                    {#if row.first && avatar !== null}<Avatar index={avatar} size={28} />{/if}
+                  </span>
+                {/if}
+                <div class="chat-bubble">
+                  {#if row.first && !row.mine && row.entry.nickname}
+                    <span class="chat-sender" style="color: {nameColor(row.entry.userId)}"
+                      >{row.entry.nickname}</span
+                    >
+                  {/if}
+                  <span class="chat-text">{row.entry.text}</span>
+                  <time class="chat-time" datetime={new Date(row.entry.ts).toISOString()}
+                    >{formatClock(row.entry.ts)}</time
+                  >
+                </div>
+              </div>
+            {/if}
           {:else}
-            <p class="empty">No messages yet. Say hi.</p>
+            <p class="chat-empty">No messages yet. Say hi.</p>
           {/each}
         </div>
 
-        <div class="stickers" role="group" aria-label="Send a sticker">
-          {#each STICKERS as st (st.id)}
-            <button class="sticker-btn" aria-label="Send {st.id} sticker" onclick={() => popSticker(st.id)}
-              >{st.emoji}</button
+        {#if showStickers}
+          <div class="chat-stickers" role="group" aria-label="Send a sticker to the screen">
+            {#each STICKERS as st (st.id)}
+              <button
+                type="button"
+                class="chat-sticker"
+                aria-label="Send {st.id} sticker"
+                onclick={() => popSticker(st.id)}>{st.emoji}</button
+              >
+            {/each}
+          </div>
+        {/if}
+
+        <form class="chat-composer" onsubmit={sendChatSubmit}>
+          <div class="chat-field">
+            <button
+              type="button"
+              class="chat-icon"
+              aria-label="Stickers"
+              title="Stickers pop up on screen"
+              aria-pressed={showStickers}
+              onclick={() => (showStickers = !showStickers)}
             >
-          {/each}
-        </div>
-
-        <form class="row" onsubmit={sendChatSubmit}>
-          <input
-            class="input grow"
-            maxlength="300"
-            aria-label="Message"
-            placeholder={chatTab === "guessed"
-              ? "Message other solvers"
-              : isScribble
-                ? gameMode === "race"
-                  ? "Guess for your team"
-                  : "Type your guess"
-                : "Write a message"}
-            bind:value={chatInput}
-          />
-          <button class="btn btn-primary btn-sm" type="submit">Send</button>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" /><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0M9 9.8h.01M15 9.8h.01" />
+              </svg>
+            </button>
+            <input
+              class="chat-input"
+              maxlength="300"
+              autocomplete="off"
+              aria-label="Message"
+              placeholder={activeChatTab === "guessed"
+                ? "Message other solvers"
+                : isScribble
+                  ? gameMode === "race"
+                    ? "Guess for your team"
+                    : "Type your guess"
+                  : "Type a message"}
+              bind:value={chatInput}
+            />
+          </div>
+          <button class="chat-send" type="submit" aria-label="Send" disabled={!chatInput.trim()}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5l17-8.5-17-8.5 2.6 7.6L14 12l-7.9 1z" /></svg>
+          </button>
         </form>
       </section>
     </aside>

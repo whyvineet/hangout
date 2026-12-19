@@ -964,6 +964,11 @@ export class RoomActor {
   // ---------------------------------------------------------------------------
 
   private async handleYtAdd(member: MemberRecord, videoIdOrUrl: string): Promise<void> {
+    // The player only exists in the hangout zone, so there is nothing to queue for in games.
+    if (this.mode !== "HANGOUT_FREE") {
+      this.whisper(member, "Videos are only available in Hangout mode.");
+      return;
+    }
     if (this.isMuzzledInActiveRound(member.userId)) {
       this.whisper(
         member,
@@ -983,6 +988,8 @@ export class RoomActor {
 
     const result = await this.videoVerifier.verify(videoId);
     if (this.destroyed || !this.members.has(member.userId)) return;
+    // The host may have started a game while the video was being verified.
+    if (this.mode !== "HANGOUT_FREE") return;
 
     if (!result.ok) {
       this.sendError(member, "VIDEO_REJECTED", result.reason);
@@ -1006,6 +1013,7 @@ export class RoomActor {
   }
 
   private handleYtRemove(member: MemberRecord, queueItemId: string): void {
+    if (this.mode !== "HANGOUT_FREE") return;
     const idx = this.ytQueue.findIndex((q) => q.id === queueItemId);
     if (idx === -1) return;
     const item = this.ytQueue[idx]!;
@@ -1022,28 +1030,23 @@ export class RoomActor {
     offsetSec?: number,
   ): void {
     if (member.userId !== this.hostUserId) return;
+    if (this.mode !== "HANGOUT_FREE") return;
     const now = Date.now();
     if (action === "play") {
       if (!this.ytVideoId) {
         this.advanceQueue();
-        return;
-      }
-      if (!this.ytIsPlaying) {
+      } else if (!this.ytIsPlaying) {
         this.ytStartedAtServerMs = now - this.ytPausedOffset * 1000;
         this.ytIsPlaying = true;
       }
     } else if (action === "pause") {
-      if (this.ytIsPlaying) {
-        this.ytPausedOffset = Math.max(0, (now - this.ytStartedAtServerMs) / 1000);
-        this.ytIsPlaying = false;
-      }
+      this.pauseYoutube();
     } else if (action === "seek") {
       const target = Math.max(0, offsetSec ?? 0);
       this.ytPausedOffset = target;
       this.ytStartedAtServerMs = now - target * 1000;
     } else if (action === "next") {
       this.advanceQueue();
-      return;
     }
     this.broadcastRoomState();
   }
@@ -1070,6 +1073,13 @@ export class RoomActor {
       this.advanceQueue();
       this.broadcastRoomState();
     }
+  }
+
+  /** Freezes the shared video clock at its current position. No-op when already paused. */
+  private pauseYoutube(): void {
+    if (!this.ytIsPlaying) return;
+    this.ytPausedOffset = Math.max(0, (Date.now() - this.ytStartedAtServerMs) / 1000);
+    this.ytIsPlaying = false;
   }
 
   private playVideo(item: QueueItem): void {
@@ -1219,6 +1229,8 @@ export class RoomActor {
       }
       this.broadcastSystemChat("Switched to Hangout mode.");
     } else {
+      // Nobody has a player in games, so stop the shared clock; the host resumes it in Hangout mode.
+      this.pauseYoutube();
       this.mode = "SCRIBBLE_LOBBY";
       this.initScribbleState();
       this.broadcastSystemChat("Switched to game mode.");
