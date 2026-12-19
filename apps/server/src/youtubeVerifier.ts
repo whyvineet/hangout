@@ -32,7 +32,6 @@ export type VerifyVideoResult =
       readonly ok: true;
       readonly videoId: string;
       readonly title: string;
-      readonly verifiedViaApi: boolean;
     }
   | { readonly ok: false; readonly reason: string };
 
@@ -85,7 +84,6 @@ export class YouTubeVideoVerifier implements VideoVerifier {
         ok: true,
         videoId,
         title: `YouTube (${videoId})`,
-        verifiedViaApi: false,
       };
       this.cache.set(videoId, { result: res, expiresAtMs: now + this.cacheTtlMs });
       return res;
@@ -155,7 +153,6 @@ export class YouTubeVideoVerifier implements VideoVerifier {
             ok: true,
             videoId: item.videoId,
             title: meta.snippet?.title?.slice(0, 80) || `YouTube (${item.videoId})`,
-            verifiedViaApi: true,
           };
         }
         this.cache.set(item.videoId, { result, expiresAtMs: now + this.cacheTtlMs });

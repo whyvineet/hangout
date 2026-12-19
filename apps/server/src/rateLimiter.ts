@@ -25,10 +25,6 @@ export class TokenBucketLimiter {
     return true;
   }
 
-  delete(key: string): void {
-    this.buckets.delete(key);
-  }
-
   clear(): void {
     this.buckets.clear();
   }
