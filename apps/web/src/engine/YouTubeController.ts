@@ -12,6 +12,7 @@ declare global {
             onReady?: () => void;
             onStateChange?: (e: { data: number }) => void;
             onError?: (e: { data: number }) => void;
+            onApiChange?: () => void;
           };
         },
       ) => YTPlayer;
@@ -32,12 +33,17 @@ interface YTPlayer {
   pauseVideo(): void;
   seekTo(seconds: number, allowSeekAhead: boolean): void;
   getCurrentTime(): number;
+  getDuration(): number;
   getPlaybackRate(): number;
   getAvailablePlaybackRates(): number[];
   setPlaybackRate(rate: number): void;
   mute(): void;
   unMute(): void;
   isMuted(): boolean;
+  unloadModule?(moduleName: string): void;
+  getOptions?(moduleName?: string): unknown;
+  getOption?(moduleName: string, option: string): unknown;
+  setOption?(moduleName: string, option: string, value: unknown): void;
   destroy(): void;
 }
 
@@ -49,6 +55,8 @@ export interface YouTubeControllerCallbacks {
     errorCode?: number,
   ): void;
   onMutedFallbackChanged(muted: boolean): void;
+  /** Local playback position and video length in seconds; duration is 0 until metadata loads. */
+  onProgress(positionSec: number, durationSec: number): void;
 }
 
 interface RttSample {
@@ -62,6 +70,7 @@ export class YouTubeController {
   private player: YTPlayer | null = null;
   private playerReady = false;
   private audioUnlocked = false;
+  private captionsCleared = false;
 
   private latestState: YoutubeStateView | null = null;
   private currentVideoId: string | null = null;
@@ -75,6 +84,7 @@ export class YouTubeController {
   private ignoreStateEventsUntilPerfMs = 0;
   private syncTimer: ReturnType<typeof setInterval> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private progressTimer: ReturnType<typeof setInterval> | null = null;
   private destroyed = false;
 
   private readonly onVisibilityBound: () => void;
@@ -117,11 +127,13 @@ export class YouTubeController {
   }
 
   updateServerState(state: YoutubeStateView): void {
+    const prev = this.latestState;
     this.latestState = state;
     if (!this.playerReady || !this.player) return;
 
     if (state.videoId !== this.currentVideoId) {
       this.currentVideoId = state.videoId;
+      this.captionsCleared = false;
       if (state.videoId) {
         const targetPos = this.computeExpectedOffsetSec(state);
         this.ignoreStateEventsUntilPerfMs = performance.now() + 1200;
@@ -136,11 +148,19 @@ export class YouTubeController {
       } else {
         this.ignoreStateEventsUntilPerfMs = performance.now() + 500;
         this.player.pauseVideo();
+        this.callbacks.onProgress(0, 0);
       }
       return;
     }
 
-    this.applySync(false);
+    // A changed clock anchor on the same video means the host seeked (or resumed). Snap to it now
+    // instead of waiting for the drift correction and its seek cooldown.
+    const jumped =
+      prev !== null &&
+      prev.videoId === state.videoId &&
+      (prev.startedAtServerMs !== state.startedAtServerMs ||
+        prev.pausedOffset !== state.pausedOffset);
+    this.applySync(jumped);
   }
 
   private estimatedServerNowMs(): number {
@@ -224,7 +244,13 @@ export class YouTubeController {
     if (this.destroyed || !window.YT?.Player) return;
 
     this.player = new window.YT.Player(this.hostEl, {
+      // YouTube's own UI is off: the room's controller is the only way to drive playback.
       playerVars: {
+        controls: 0,
+        disablekb: 1,
+        fs: 0,
+        iv_load_policy: 3,
+        cc_load_policy: 0,
         playsinline: 1,
         rel: 0,
         modestbranding: 1,
@@ -243,17 +269,26 @@ export class YouTubeController {
           if (this.latestState) {
             this.updateServerState(this.latestState);
           }
+          this.disableCaptions();
         },
         onStateChange: (ev) => {
           if (this.destroyed || !this.currentVideoId) return;
-          if (performance.now() < this.ignoreStateEventsUntilPerfMs) return;
           const PS = window.YT?.PlayerState;
           if (!PS) return;
           if (ev.data === PS.ENDED) {
             this.callbacks.reportEvent("ended", this.currentVideoId);
-          } else if (ev.data === PS.BUFFERING) {
+            return;
+          }
+          if (ev.data === PS.PLAYING) {
+            this.disableCaptions();
+          }
+          if (performance.now() < this.ignoreStateEventsUntilPerfMs) return;
+          if (ev.data === PS.BUFFERING) {
             this.callbacks.reportEvent("buffering", this.currentVideoId);
           }
+        },
+        onApiChange: () => {
+          if (!this.destroyed) this.disableCaptions();
         },
         onError: (ev) => {
           if (this.destroyed || !this.currentVideoId) return;
@@ -265,6 +300,15 @@ export class YouTubeController {
     this.syncTimer = setInterval(() => {
       if (!this.destroyed) this.applySync(false);
     }, 1000);
+
+    this.progressTimer = setInterval(() => {
+      if (this.destroyed || !this.player || !this.playerReady || !this.currentVideoId) return;
+      const rawPos = this.player.getCurrentTime();
+      const rawDur = this.player.getDuration();
+      const pos = Number.isFinite(rawPos) && rawPos > 0 ? rawPos : 0;
+      const dur = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 0;
+      this.callbacks.onProgress(pos, dur);
+    }, 250);
 
     // Send 5 initial clock-offset pings, then refresh periodically
     let burst = 0;
@@ -282,6 +326,23 @@ export class YouTubeController {
     }, 15_000);
   }
 
+  private disableCaptions(): void {
+    if (!this.player || !this.playerReady || !this.currentVideoId || this.captionsCleared) return;
+    try {
+      const modules = this.player.getOptions?.();
+      if (!Array.isArray(modules) || !modules.includes("captions")) return;
+      this.captionsCleared = true;
+      const current = this.player.getOption?.("captions", "track") as
+        { languageCode?: string } | undefined;
+      if (current?.languageCode) {
+        this.player.setOption?.("captions", "track", {});
+      }
+      this.player.unloadModule?.("captions");
+    } catch {
+      /* YouTube module APIs can throw transiently before metadata or modules load. */
+    }
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
@@ -293,6 +354,10 @@ export class YouTubeController {
     if (this.pingTimer) {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
+    }
+    if (this.progressTimer) {
+      clearInterval(this.progressTimer);
+      this.progressTimer = null;
     }
     this.player?.destroy();
     this.player = null;

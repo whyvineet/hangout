@@ -69,6 +69,14 @@
   let liveCanvasEl!: HTMLCanvasElement;
   // Only set while the hangout-zone player is mounted; the controller lives and dies with it.
   let ytHostEl = $state<HTMLDivElement | null>(null);
+  // Local playback position for the custom controller; the slider shows the drag value while scrubbing.
+  let ytPos = $state(0);
+  let ytDur = $state(0);
+  let ytScrubbing = $state(false);
+  let ytScrubValue = $state(0);
+  // Hold the committed seek target briefly so 250ms polling doesn't snap back before the seek lands.
+  let ytPendingSeekUntilMs = 0;
+  const ytShown = $derived(ytScrubbing ? ytScrubValue : ytPos);
   let chatLogEl = $state<HTMLDivElement | null>(null);
   // Follow new messages only while the reader is already at the bottom, like a messaging app.
   let stickToBottom = true;
@@ -228,6 +236,27 @@
     client.sendControl({ t: "yt_add", videoIdOrUrl: val });
   }
 
+  function fmtTime(sec: number): string {
+    const s = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const ss = String(s % 60).padStart(2, "0");
+    return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  }
+
+  function onSeekInput(ev: Event): void {
+    ytScrubbing = true;
+    ytScrubValue = Number((ev.currentTarget as HTMLInputElement).value);
+  }
+
+  function onSeekCommit(ev: Event): void {
+    const offsetSec = Number((ev.currentTarget as HTMLInputElement).value);
+    ytPos = offsetSec;
+    ytScrubbing = false;
+    ytPendingSeekUntilMs = performance.now() + 1000;
+    client.sendControl({ t: "yt_control", action: "seek", offsetSec });
+  }
+
   function popSticker(stickerId: string): void {
     const x = Math.round(120 + Math.random() * (CANVAS_WIDTH - 240));
     const y = Math.round(120 + Math.random() * (CANVAS_HEIGHT - 240));
@@ -295,6 +324,7 @@
   }
 
   let isHost = $derived(ui.view?.hostUserId === ui.userId);
+  let canSeek = $derived(isHost && Boolean(ui.view?.youtube.videoId) && ytDur > 0);
   let me = $derived(ui.view?.members.find((m) => m.userId === ui.userId) ?? null);
   let isArtist = $derived(ui.view?.scribble?.artistUserIds.includes(ui.userId) ?? false);
   let canDraw = $derived(
@@ -383,6 +413,21 @@
             ...(errorCode !== undefined ? { errorCode } : {}),
           }),
         onMutedFallbackChanged: (muted) => client.setMutedFallback(muted),
+        onProgress: (positionSec, durationSec) => {
+          ytDur = durationSec;
+          if (durationSec === 0 && positionSec === 0) {
+            ytPos = 0;
+            ytPendingSeekUntilMs = 0;
+            return;
+          }
+          if (!ytScrubbing) {
+            if (performance.now() < ytPendingSeekUntilMs && Math.abs(positionSec - ytPos) > 1.5) {
+              return;
+            }
+            ytPendingSeekUntilMs = 0;
+            ytPos = positionSec;
+          }
+        },
       });
       ytController = controller;
       client.attachEngines(canvasEngine, controller);
@@ -396,9 +441,31 @@
           ytController = null;
           client.attachEngines(canvasEngine, null);
         }
+        ytPos = 0;
+        ytDur = 0;
+        ytScrubbing = false;
+        ytPendingSeekUntilMs = 0;
         client.setMutedFallback(false);
       };
     });
+  });
+
+  let prevYtVideoId: string | null = null;
+  $effect(() => {
+    const vid = ui.view?.youtube.videoId ?? null;
+    if (vid !== prevYtVideoId) {
+      prevYtVideoId = vid;
+      ytPendingSeekUntilMs = 0;
+      if (!vid) {
+        ytPos = 0;
+        ytDur = 0;
+        ytScrubbing = false;
+      }
+    }
+  });
+
+  $effect(() => {
+    if (!canSeek && ytScrubbing) ytScrubbing = false;
   });
 
   // Sound cues, driven by what changed in the room rather than by individual messages.
@@ -883,7 +950,10 @@
       {#if inHangout}
         <section class="yt-section yt-stage">
           <div class="yt-frame-box">
-            <div class="yt-host" bind:this={ytHostEl}></div>
+            <!-- inert: nobody can click, focus or key into the YouTube iframe; only the controller below drives it. -->
+            <div class="yt-host-wrap" inert>
+              <div class="yt-host" bind:this={ytHostEl}></div>
+            </div>
             {#if !ui.view?.youtube.videoId}
               <div class="yt-empty">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -911,43 +981,57 @@
                 Turn on sound
               </button>
             {/if}
+          </div>
+
+          <div class="yt-bar">
             {#if isHost}
-              <div class="yt-controls">
-                <button
-                  class="tool"
-                  class:is-active={Boolean(ui.view?.youtube.videoId && ui.view?.youtube.isPlaying)}
-                  title="Play"
-                  aria-label="Play"
-                  disabled={!ui.view?.youtube.videoId && (ui.view?.youtube.queue.length ?? 0) === 0}
-                  onclick={() => client.sendControl({ t: "yt_control", action: "play" })}
+              {@const playing = Boolean(ui.view?.youtube.videoId && ui.view?.youtube.isPlaying)}
+              {@const hasWork =
+                Boolean(ui.view?.youtube.videoId) || (ui.view?.youtube.queue.length ?? 0) > 0}
+              <button
+                class="tool"
+                title={playing ? "Pause" : "Play"}
+                aria-label={playing ? "Pause" : "Play"}
+                disabled={!hasWork}
+                onclick={() =>
+                  client.sendControl({ t: "yt_control", action: playing ? "pause" : "play" })}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  {#if playing}
+                    <path d="M8 5v14M16 5v14" />
+                  {:else}
+                    <path d="M7 5l12 7-12 7z" />
+                  {/if}
+                </svg>
+              </button>
+              <button
+                class="tool"
+                title="Next video"
+                aria-label="Next video"
+                disabled={!hasWork}
+                onclick={() => client.sendControl({ t: "yt_control", action: "next" })}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"
+                  ><path d="M6 5l9 7-9 7z" /><path d="M18 5v14" /></svg
                 >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5l12 7-12 7z" /></svg>
-                </button>
-                <button
-                  class="tool"
-                  class:is-active={Boolean(ui.view?.youtube.videoId && !ui.view?.youtube.isPlaying)}
-                  title="Pause"
-                  aria-label="Pause"
-                  disabled={!ui.view?.youtube.videoId}
-                  onclick={() => client.sendControl({ t: "yt_control", action: "pause" })}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"
-                    ><path d="M8 5v14M16 5v14" /></svg
-                  >
-                </button>
-                <button
-                  class="tool"
-                  title="Next video"
-                  aria-label="Next video"
-                  disabled={!ui.view?.youtube.videoId && (ui.view?.youtube.queue.length ?? 0) === 0}
-                  onclick={() => client.sendControl({ t: "yt_control", action: "next" })}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"
-                    ><path d="M6 5l9 7-9 7z" /><path d="M18 5v14" /></svg
-                  >
-                </button>
-              </div>
+              </button>
             {/if}
+            <span class="yt-time">{fmtTime(ytShown)}</span>
+            <input
+              class="yt-seek"
+              type="range"
+              min="0"
+              max={ytDur > 0 ? ytDur : 1}
+              step="any"
+              value={ytDur > 0 ? Math.min(ytShown, ytDur) : 0}
+              style="--p: {ytDur > 0 ? Math.min(100, (ytShown / ytDur) * 100) : 0}%"
+              aria-label="Seek"
+              aria-valuetext={`${fmtTime(ytShown)} of ${fmtTime(ytDur)}`}
+              disabled={!canSeek}
+              oninput={onSeekInput}
+              onchange={onSeekCommit}
+            />
+            <span class="yt-time">{fmtTime(ytDur)}</span>
           </div>
         </section>
       {/if}

@@ -841,7 +841,7 @@ input[type="range"] {
 /* In Hangout mode the player gets the full center stage without the queue competing vertically. */
 .yt-stage {
   flex: none;
-  width: min(100%, 1120px, max(320px, calc((100dvh - 185px) * 16 / 9)));
+  width: min(100%, 1120px, max(320px, calc((100dvh - 230px) * 16 / 9)));
 }
 .yt-frame-box {
   position: relative;
@@ -850,12 +850,20 @@ input[type="range"] {
   border-radius: var(--radius-sm);
   overflow: hidden;
 }
-.yt-frame-box > .yt-host,
+.yt-host-wrap {
+  position: absolute;
+  inset: 0;
+}
+.yt-host-wrap > .yt-host,
 .yt-frame-box iframe {
   width: 100%;
   height: 100%;
   border: 0;
   display: block;
+}
+/* The room controller is the only way to drive playback; the embed never receives input. */
+.yt-frame-box iframe {
+  pointer-events: none;
 }
 .yt-empty {
   position: absolute;
@@ -869,8 +877,7 @@ input[type="range"] {
   padding: 20px;
   text-align: center;
   background:
-    radial-gradient(circle at 50% 42%, rgba(124, 77, 255, 0.24), transparent 65%),
-    #161130;
+    radial-gradient(circle at 50% 42%, rgba(124, 77, 255, 0.24), transparent 65%), #161130;
   color: #fff;
   pointer-events: none;
 }
@@ -917,9 +924,77 @@ input[type="range"] {
   font-family: var(--font-display);
   font-weight: 700;
 }
-.yt-controls {
+.yt-bar {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+}
+.yt-time {
+  flex: none;
+  min-width: 36px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.yt-time:last-child {
+  text-align: right;
+}
+.yt-seek {
+  --p: 0%;
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  height: 20px;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.yt-seek:disabled {
+  cursor: default;
+}
+.yt-seek::-webkit-slider-runnable-track {
+  box-sizing: border-box;
+  height: 8px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--p), var(--surface-2) var(--p));
+}
+.yt-seek::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--yellow);
+}
+.yt-seek::-moz-range-track {
+  box-sizing: border-box;
+  height: 8px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) var(--p), var(--surface-2) var(--p));
+}
+.yt-seek::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--yellow);
+}
+.yt-seek:disabled::-webkit-slider-thumb {
+  background: var(--surface-2);
+}
+.yt-seek:disabled::-moz-range-thumb {
+  background: var(--surface-2);
+}
+.yt-seek:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }
 .queue-add .input {
   height: 36px;
