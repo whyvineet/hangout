@@ -1,7 +1,7 @@
 import * as v from "valibot";
 import { AVATAR_COUNT, CANVAS_HEIGHT, CANVAS_WIDTH } from "./limits.js";
 
-export const GAME_MODES = ["individual", "team", "steal", "race", "coop"] as const;
+export const GAME_MODES = ["individual", "team", "steal", "race"] as const;
 export type GameMode = (typeof GAME_MODES)[number];
 export type TeamId = 0 | 1;
 
@@ -55,11 +55,6 @@ export const StickerMessageSchema = v.strictObject({
   y: v.pipe(v.number(), v.finite(), v.minValue(0), v.maxValue(CANVAS_HEIGHT)),
 });
 
-export const NicknameMessageSchema = v.strictObject({
-  t: v.literal("nickname"),
-  nickname: nonEmptyShortStr(24),
-});
-
 export const YtAddMessageSchema = v.strictObject({
   t: v.literal("yt_add"),
   videoIdOrUrl: nonEmptyShortStr(200),
@@ -78,7 +73,7 @@ export const YtControlMessageSchema = v.strictObject({
 
 export const YtReportMessageSchema = v.strictObject({
   t: v.literal("yt_report"),
-  event: v.picklist(["ready", "buffering", "ended", "error"]),
+  event: v.picklist(["ended", "error"]),
   videoId: nonEmptyShortStr(32),
   errorCode: v.optional(v.pipe(v.number(), v.integer())),
 });
@@ -137,7 +132,6 @@ export const ClientControlMessageSchema = v.variant("t", [
   ChatMessageSchema,
   GuessedChatMessageSchema,
   StickerMessageSchema,
-  NicknameMessageSchema,
   YtAddMessageSchema,
   YtRemoveMessageSchema,
   YtControlMessageSchema,
@@ -164,7 +158,6 @@ export const CLIENT_ALLOW_LIST: Readonly<Record<SocketState, ReadonlySet<ClientC
     "chat",
     "guessed_chat",
     "sticker",
-    "nickname",
     "yt_add",
     "yt_remove",
     "yt_control",
@@ -224,7 +217,6 @@ export interface ScribbleView {
   readonly drawerUserId: string | null;
   readonly endsAtServerMs: number;
   readonly maskedWord: string;
-  readonly wordLength: number;
   readonly secretWord: string | null;
   readonly wordChoices: readonly string[] | null;
   /** Everyone drawing this turn. Two in Drawing Race, otherwise one. */
@@ -232,8 +224,6 @@ export interface ScribbleView {
   /** Guess or Steal only. */
   readonly stage: "guess" | "steal";
   readonly teamScores: readonly [number, number];
-  readonly coopScore: number;
-  readonly coopGoal: number;
   /** Final standings line, set once a game has finished. */
   readonly result: string | null;
   readonly roundResults: readonly {

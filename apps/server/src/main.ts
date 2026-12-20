@@ -19,7 +19,6 @@ const host = process.env.HOST ?? "127.0.0.1";
 
 const server = createHangoutServer({
   ...(allowedOrigins ? { allowedOrigins } : {}),
-  ...(process.env.YOUTUBE_API_KEY ? { youtubeApiKey: process.env.YOUTUBE_API_KEY } : {}),
   ...(staticDir ? { staticDir } : {}),
 });
 

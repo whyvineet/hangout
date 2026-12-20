@@ -22,7 +22,6 @@ export interface HangoutServerOptions {
   readonly idleStrokeTimeoutMs?: number;
   readonly scribbleChooseMs?: number;
   readonly scribbleRoundEndMs?: number;
-  readonly youtubeApiKey?: string;
   readonly videoVerifier?: VideoVerifier;
   readonly staticDir?: string;
 }
@@ -145,10 +144,7 @@ function sendJsonResponse(
 export function createHangoutServer(options: HangoutServerOptions = {}): HangoutServerHandle {
   const rooms = new Map<string, RoomActor>();
   const ipKnockLimiter = new TokenBucketLimiter(10, 2);
-  const ownedVerifier = options.videoVerifier
-    ? null
-    : new YouTubeVideoVerifier(options.youtubeApiKey);
-  const videoVerifier = options.videoVerifier ?? ownedVerifier!;
+  const videoVerifier = options.videoVerifier ?? new YouTubeVideoVerifier();
   const pingIntervalMs = options.pingIntervalMs ?? 25_000;
   const staticDir = options.staticDir ? resolve(options.staticDir) : undefined;
 
@@ -527,7 +523,6 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
       }
       rooms.clear();
       ipKnockLimiter.clear();
-      ownedVerifier?.destroy();
       for (const meta of socketMeta) {
         meta.ws.terminate();
       }

@@ -49,11 +49,7 @@ interface YTPlayer {
 
 export interface YouTubeControllerCallbacks {
   sendPing(clientTimeMs: number): void;
-  reportEvent(
-    event: "ready" | "buffering" | "ended" | "error",
-    videoId: string,
-    errorCode?: number,
-  ): void;
+  reportEvent(event: "ended" | "error", videoId: string, errorCode?: number): void;
   onMutedFallbackChanged(muted: boolean): void;
   /** Local playback position and video length in seconds; duration is 0 until metadata loads. */
   onProgress(positionSec: number, durationSec: number): void;
@@ -79,9 +75,8 @@ export class YouTubeController {
   private readonly samples: RttSample[] = [];
   private bestOffsetMs = 0;
 
-  // Tiered drift correction state (CLAUDE.md 3D)
+  // Tiered drift correction state
   private seekCooldownUntilPerfMs = 0;
-  private ignoreStateEventsUntilPerfMs = 0;
   private syncTimer: ReturnType<typeof setInterval> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private progressTimer: ReturnType<typeof setInterval> | null = null;
@@ -136,7 +131,6 @@ export class YouTubeController {
       this.captionsCleared = false;
       if (state.videoId) {
         const targetPos = this.computeExpectedOffsetSec(state);
-        this.ignoreStateEventsUntilPerfMs = performance.now() + 1200;
         this.player.loadVideoById(state.videoId, targetPos);
         if (!this.audioUnlocked) {
           this.player.mute();
@@ -146,7 +140,6 @@ export class YouTubeController {
           this.player.pauseVideo();
         }
       } else {
-        this.ignoreStateEventsUntilPerfMs = performance.now() + 500;
         this.player.pauseVideo();
         this.callbacks.onProgress(0, 0);
       }
@@ -179,7 +172,6 @@ export class YouTubeController {
 
     const target = this.computeExpectedOffsetSec(state);
     if (!state.isPlaying) {
-      this.ignoreStateEventsUntilPerfMs = performance.now() + 400;
       this.player.pauseVideo();
       if (Math.abs(this.player.getCurrentTime() - target) > 0.5) {
         this.player.seekTo(target, true);
@@ -216,7 +208,6 @@ export class YouTubeController {
 
     if (forceSeek || nowPerf >= this.seekCooldownUntilPerfMs) {
       this.seekCooldownUntilPerfMs = nowPerf + 5000;
-      this.ignoreStateEventsUntilPerfMs = nowPerf + 1200;
       if (this.player.getPlaybackRate() !== 1) {
         this.player.setPlaybackRate(1);
       }
@@ -263,9 +254,6 @@ export class YouTubeController {
             this.player?.mute();
             this.callbacks.onMutedFallbackChanged(true);
           }
-          if (this.currentVideoId) {
-            this.callbacks.reportEvent("ready", this.currentVideoId);
-          }
           if (this.latestState) {
             this.updateServerState(this.latestState);
           }
@@ -281,10 +269,6 @@ export class YouTubeController {
           }
           if (ev.data === PS.PLAYING) {
             this.disableCaptions();
-          }
-          if (performance.now() < this.ignoreStateEventsUntilPerfMs) return;
-          if (ev.data === PS.BUFFERING) {
-            this.callbacks.reportEvent("buffering", this.currentVideoId);
           }
         },
         onApiChange: () => {

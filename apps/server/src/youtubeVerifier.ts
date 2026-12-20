@@ -52,29 +52,9 @@ interface CacheEntry {
   expiresAtMs: number;
 }
 
-interface PendingRequest {
-  videoId: string;
-  resolve: (res: VerifyVideoResult) => void;
-}
-
 export class YouTubeVideoVerifier implements VideoVerifier {
-  private readonly apiKey: string | undefined;
   private readonly cache = new Map<string, CacheEntry>();
   private readonly cacheTtlMs = 10 * 60 * 1000;
-  private batchQueue: PendingRequest[] = [];
-  private batchTimer: NodeJS.Timeout | null = null;
-
-  constructor(apiKey?: string) {
-    this.apiKey = apiKey?.trim() ? apiKey.trim() : undefined;
-  }
-
-  destroy(): void {
-    if (this.batchTimer) {
-      clearTimeout(this.batchTimer);
-      this.batchTimer = null;
-    }
-    this.batchQueue = [];
-  }
 
   async verify(videoId: string): Promise<VerifyVideoResult> {
     if (!VIDEO_ID_RE.test(videoId)) {
@@ -85,31 +65,16 @@ export class YouTubeVideoVerifier implements VideoVerifier {
     if (cached && cached.expiresAtMs > now) {
       return cached.result;
     }
-    if (!this.apiKey) {
-      // Unauthenticated local fallback: format-valid IDs are allowed; embeddability/livestream
-      // enforcement via YouTube Data API requires YOUTUBE_API_KEY.
-      const title = await this.fetchOembedTitle(videoId);
-      const res: VerifyVideoResult = {
-        ok: true,
-        videoId,
-        title: title ?? `YouTube (${videoId})`,
-      };
-      if (title !== null) {
-        this.cache.set(videoId, { result: res, expiresAtMs: Date.now() + this.cacheTtlMs });
-      }
-      return res;
+    const title = await this.fetchOembedTitle(videoId);
+    const res: VerifyVideoResult = {
+      ok: true,
+      videoId,
+      title: title ?? `YouTube (${videoId})`,
+    };
+    if (title !== null) {
+      this.cache.set(videoId, { result: res, expiresAtMs: Date.now() + this.cacheTtlMs });
     }
-
-    return new Promise<VerifyVideoResult>((resolve) => {
-      this.batchQueue.push({ videoId, resolve });
-      if (this.batchQueue.length >= 25) {
-        void this.flushBatch();
-      } else if (!this.batchTimer) {
-        this.batchTimer = setTimeout(() => {
-          void this.flushBatch();
-        }, 25);
-      }
-    });
+    return res;
   }
 
   private async fetchOembedTitle(videoId: string): Promise<string | null> {
@@ -123,70 +88,6 @@ export class YouTubeVideoVerifier implements VideoVerifier {
       return normalizeTitle(data.title);
     } catch {
       return null;
-    }
-  }
-
-  private async flushBatch(): Promise<void> {
-    if (this.batchTimer) {
-      clearTimeout(this.batchTimer);
-      this.batchTimer = null;
-    }
-    const items = this.batchQueue.splice(0, 50);
-    if (items.length === 0 || !this.apiKey) return;
-
-    const uniqueIds = Array.from(new Set(items.map((i) => i.videoId)));
-    const url = new URL("https://www.googleapis.com/youtube/v3/videos");
-    url.searchParams.set("part", "status,snippet,liveStreamingDetails");
-    url.searchParams.set("id", uniqueIds.join(","));
-    url.searchParams.set("key", this.apiKey);
-
-    try {
-      const resp = await fetch(url);
-      if (!resp.ok) {
-        for (const item of items) {
-          item.resolve({ ok: false, reason: `YouTube API error (${resp.status}).` });
-        }
-        return;
-      }
-      const data = (await resp.json()) as {
-        items?: Array<{
-          id?: string;
-          snippet?: { title?: string; liveBroadcastContent?: string };
-          status?: { embeddable?: boolean; privacyStatus?: string };
-          liveStreamingDetails?: unknown;
-        }>;
-      };
-      const byId = new Map<string, NonNullable<typeof data.items>[number]>();
-      for (const entry of data.items ?? []) {
-        if (entry.id) byId.set(entry.id, entry);
-      }
-      const now = Date.now();
-      for (const item of items) {
-        const meta = byId.get(item.videoId);
-        let result: VerifyVideoResult;
-        if (!meta) {
-          result = { ok: false, reason: "Video not found or private." };
-        } else if (meta.status?.embeddable === false) {
-          result = { ok: false, reason: "Video owner disabled embedding." };
-        } else if (
-          meta.snippet?.liveBroadcastContent &&
-          meta.snippet.liveBroadcastContent !== "none"
-        ) {
-          result = { ok: false, reason: "Livestreams are not allowed in the room queue." };
-        } else {
-          result = {
-            ok: true,
-            videoId: item.videoId,
-            title: normalizeTitle(meta.snippet?.title) ?? `YouTube (${item.videoId})`,
-          };
-        }
-        this.cache.set(item.videoId, { result, expiresAtMs: now + this.cacheTtlMs });
-        item.resolve(result);
-      }
-    } catch {
-      for (const item of items) {
-        item.resolve({ ok: false, reason: "Failed to verify video with YouTube Data API." });
-      }
     }
   }
 }

@@ -127,8 +127,6 @@ interface ScribbleInternalState {
   artists: string[];
   stage: "guess" | "steal";
   teamScores: [number, number];
-  coopScore: number;
-  coopGoal: number;
   result: string | null;
   turnCursor: number;
   drawerUserId: string | null;
@@ -195,7 +193,6 @@ export class RoomActor {
   private ytPausedOffset = 0;
   private ytIsPlaying = false;
   private ytQueue: QueueItem[] = [];
-  private ytErrorReporters = new Set<string>();
 
   // Scribble state
   private scribble: ScribbleInternalState | null = null;
@@ -680,9 +677,6 @@ export class RoomActor {
       case "sticker":
         this.handleSticker(member, msg.stickerId, msg.x, msg.y);
         return;
-      case "nickname":
-        this.handleNickname(member, msg.nickname);
-        return;
       case "yt_add":
         void this.handleYtAdd(member, msg.videoIdOrUrl);
         return;
@@ -726,16 +720,6 @@ export class RoomActor {
       case "resume":
         return;
     }
-  }
-
-  private isMuzzledInActiveRound(userId: string): boolean {
-    if (!this.scribble) return false;
-    if (this.mode !== "SCRIBBLE_CHOOSING" && this.mode !== "SCRIBBLE_DRAWING") {
-      return false;
-    }
-    if (this.isArtist(userId)) return true;
-    const member = this.members.get(userId);
-    return member?.solved ?? false;
   }
 
   private handleChat(member: MemberRecord, text: string): void {
@@ -844,12 +828,10 @@ export class RoomActor {
 
     let endsTurn = false;
     switch (this.gameMode) {
-      case "individual":
-      case "coop": {
+      case "individual": {
         award(member, speedPoints);
         const drawer = sc.drawerUserId ? this.members.get(sc.drawerUserId) : undefined;
         if (drawer) award(drawer, 40);
-        if (this.gameMode === "coop") sc.coopScore += speedPoints + (drawer ? 40 : 0);
         break;
       }
       case "team":
@@ -927,7 +909,11 @@ export class RoomActor {
   }
 
   private handleSticker(member: MemberRecord, stickerId: string, x: number, y: number): void {
-    if (this.isMuzzledInActiveRound(member.userId)) {
+    if (
+      this.scribble &&
+      (this.mode === "SCRIBBLE_CHOOSING" || this.mode === "SCRIBBLE_DRAWING") &&
+      (this.isArtist(member.userId) || member.solved)
+    ) {
       this.whisper(
         member,
         "Stickers are disabled for the drawer and solved players during a round.",
@@ -947,18 +933,6 @@ export class RoomActor {
     this.broadcastPlayEvent(member.team, msg);
   }
 
-  private handleNickname(member: MemberRecord, nickname: string): void {
-    if (this.isMuzzledInActiveRound(member.userId)) {
-      this.whisper(
-        member,
-        "Nickname changes are blocked during an active round after solving/drawing.",
-      );
-      return;
-    }
-    member.nickname = nickname;
-    this.broadcastRoomState();
-  }
-
   // ---------------------------------------------------------------------------
   // YouTube queue & sync
   // ---------------------------------------------------------------------------
@@ -967,13 +941,6 @@ export class RoomActor {
     // The player only exists in the hangout zone, so there is nothing to queue for in games.
     if (this.mode !== "HANGOUT_FREE") {
       this.whisper(member, "Videos are only available in Hangout mode.");
-      return;
-    }
-    if (this.isMuzzledInActiveRound(member.userId)) {
-      this.whisper(
-        member,
-        "Queue adds are disabled for the drawer and solved players during a round.",
-      );
       return;
     }
     const videoId = extractYouTubeVideoId(videoIdOrUrl);
@@ -1053,20 +1020,17 @@ export class RoomActor {
 
   private handleYtReport(
     member: MemberRecord,
-    event: "ready" | "buffering" | "ended" | "error",
+    event: "ended" | "error",
     videoId: string,
     errorCode?: number,
   ): void {
     if (!this.ytVideoId || this.ytVideoId !== videoId) return;
     if (event === "error" && (errorCode === 101 || errorCode === 150)) {
-      this.ytErrorReporters.add(member.userId);
-      if (member.userId === this.hostUserId || this.ytErrorReporters.size >= 1) {
-        this.broadcastSystemChat(
-          `Skipped unembeddable YouTube video (${videoId}, error ${errorCode}).`,
-        );
-        this.advanceQueue();
-        this.broadcastRoomState();
-      }
+      this.broadcastSystemChat(
+        `Skipped unembeddable YouTube video (${videoId}, error ${errorCode}).`,
+      );
+      this.advanceQueue();
+      this.broadcastRoomState();
       return;
     }
     if (event === "ended" && member.userId === this.hostUserId && this.ytIsPlaying) {
@@ -1088,7 +1052,6 @@ export class RoomActor {
     this.ytStartedAtServerMs = Date.now();
     this.ytPausedOffset = 0;
     this.ytIsPlaying = true;
-    this.ytErrorReporters.clear();
   }
 
   private advanceQueue(): void {
@@ -1101,7 +1064,6 @@ export class RoomActor {
       this.ytStartedAtServerMs = 0;
       this.ytPausedOffset = 0;
       this.ytIsPlaying = false;
-      this.ytErrorReporters.clear();
     }
   }
 
@@ -1195,8 +1157,6 @@ export class RoomActor {
       artists: [],
       stage: "guess",
       teamScores: [0, 0],
-      coopScore: 0,
-      coopGoal: 0,
       result: null,
       turnCursor: 0,
       drawerUserId: null,
@@ -1255,7 +1215,7 @@ export class RoomActor {
 
   private buildTurnOrder(): string[][] {
     const ids = Array.from(this.members.values());
-    if (this.gameMode === "individual" || this.gameMode === "coop") {
+    if (this.gameMode === "individual") {
       return ids.map((m) => [m.userId]);
     }
     const teams = [0, 1].map((t) => ids.filter((m) => m.team === t).map((m) => m.userId));
@@ -1302,8 +1262,6 @@ export class RoomActor {
     sc.turnOrder = this.buildTurnOrder();
     sc.turnCursor = 0;
     sc.teamScores = [0, 0];
-    sc.coopScore = 0;
-    sc.coopGoal = this.members.size * sc.maxRounds * 250;
     sc.result = null;
     for (const m of this.members.values()) {
       m.score = 0;
@@ -1396,11 +1354,6 @@ export class RoomActor {
   }
 
   private describeResult(sc: ScribbleInternalState): string {
-    if (this.gameMode === "coop") {
-      return sc.coopScore >= sc.coopGoal
-        ? `You reached the goal with ${sc.coopScore} points.`
-        : `You scored ${sc.coopScore} of the ${sc.coopGoal} point goal.`;
-    }
     if (this.gameMode === "individual") {
       const members = Array.from(this.members.values());
       const best = Math.max(0, ...members.map((m) => m.score));
@@ -1536,7 +1489,7 @@ export class RoomActor {
     if (!this.scribble) return false;
     let guessers = 0;
     for (const m of this.members.values()) {
-      if (m.userId === this.scribble.drawerUserId) continue;
+      if (this.isArtist(m.userId)) continue;
       if (!m.connected) continue;
       guessers++;
       if (!m.solved) return false;
@@ -1616,28 +1569,16 @@ export class RoomActor {
       return true;
     }
 
-    // Mode & permission checks (PROTOCOL s7)
-    if (this.mode !== "HANGOUT_FREE" && this.mode !== "SCRIBBLE_DRAWING") {
+    // Mode & permission checks (PROTOCOL s7): drawing is active only during SCRIBBLE_DRAWING
+    if (this.mode !== "SCRIBBLE_DRAWING" || !this.scribble) {
       this.rejectValidFrame(userId, member.socket, frame, OpRejectCode.BAD_STATE);
       return true;
     }
-    if (this.mode === "SCRIBBLE_DRAWING" && this.scribble) {
-      const isDrawer = this.isArtist(userId);
-      const isHost = userId === this.hostUserId;
-      if (frame.type === FrameType.CLEAR_CANVAS) {
-        if (!isDrawer && !isHost) {
-          this.rejectValidFrame(userId, member.socket, frame, OpRejectCode.NOT_PERMITTED);
-          return true;
-        }
-      } else if (!isDrawer) {
-        this.rejectValidFrame(userId, member.socket, frame, OpRejectCode.NOT_PERMITTED);
-        return true;
-      }
-    } else if (this.mode === "HANGOUT_FREE") {
-      if (frame.type === FrameType.CLEAR_CANVAS && userId !== this.hostUserId) {
-        this.rejectValidFrame(userId, member.socket, frame, OpRejectCode.NOT_PERMITTED);
-        return true;
-      }
+    const isDrawer = this.isArtist(userId);
+    const isHost = userId === this.hostUserId;
+    if (frame.type === FrameType.CLEAR_CANVAS ? !isDrawer && !isHost : !isDrawer) {
+      this.rejectValidFrame(userId, member.socket, frame, OpRejectCode.NOT_PERMITTED);
+      return true;
     }
 
     // Dispatch by frame type
@@ -2071,7 +2012,6 @@ export class RoomActor {
             drawerUserId: sc.drawerUserId,
             endsAtServerMs: sc.endsAtServerMs,
             maskedWord: sc.secretWord ? buildMaskedWord(sc.secretWord, sc.revealedIndices) : "",
-            wordLength: sc.secretWord ? Array.from(sc.secretWord).length : 0,
             secretWord: canSeeSecretWord ? sc.secretWord : null,
             wordChoices:
               this.mode === "SCRIBBLE_CHOOSING" && sc.drawerUserId === recipientUserId
@@ -2080,8 +2020,6 @@ export class RoomActor {
             artistUserIds: [...sc.artists],
             stage: sc.stage,
             teamScores: [sc.teamScores[0], sc.teamScores[1]],
-            coopScore: sc.coopScore,
-            coopGoal: sc.coopGoal,
             result: sc.result,
             roundResults:
               this.mode === "SCRIBBLE_ROUND_END"

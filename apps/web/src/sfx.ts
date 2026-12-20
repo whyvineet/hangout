@@ -1,4 +1,4 @@
-export type SfxKind = "correct" | "turn" | "end" | "tick" | "pop";
+export type SfxKind = "correct" | "turn" | "end" | "tick";
 
 let ctx: AudioContext | null = null;
 
@@ -40,7 +40,6 @@ const NOTES: Record<SfxKind, readonly (readonly [number, number, number])[]> = {
     [392, 0.14, 0.22],
   ],
   tick: [[880, 0, 0.05]],
-  pop: [[700, 0, 0.06]],
 };
 
 export function playSfx(kind: SfxKind): void {

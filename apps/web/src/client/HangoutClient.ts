@@ -373,13 +373,9 @@ export class HangoutClient {
 
   private syncEnginePermissions(view: RoomView, userId: string): void {
     if (!this.canvasEngine) return;
-    if (view.mode === "HANGOUT_FREE") {
-      this.canvasEngine.setPermissions(true);
-    } else if (view.mode === "SCRIBBLE_DRAWING") {
-      this.canvasEngine.setPermissions(view.scribble?.artistUserIds.includes(userId) ?? false);
-    } else {
-      this.canvasEngine.setPermissions(false);
-    }
+    this.canvasEngine.setPermissions(
+      view.mode === "SCRIBBLE_DRAWING" && (view.scribble?.artistUserIds.includes(userId) ?? false),
+    );
   }
 
   private pushSticker(sticker: ActiveSticker): void {

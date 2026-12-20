@@ -39,7 +39,8 @@
   let ytInput = $state("");
   let chatTab = $state<"public" | "guessed">("public");
   let showStickers = $state(false);
-  let showKnockDrawer = $state(false);
+  let chatPanelOpen = $state(false);
+  let chatInfoTab = $state<"people" | "requests">("people");
   let activeTool = $state<DrawingTool>("pen");
   let activeColorHex = $state("#18181b");
   let strokeWidth = $state(6);
@@ -48,7 +49,14 @@
   let avatarIndex = $state(0);
   let soundOn = $state(true);
   let showHelp = $state(false);
+  let scribbleRounds = $state(3);
+  let scribbleDrawSeconds = $state(80);
   let nowTickMs = $state(Date.now());
+
+  const MODE_GROUPS = [
+    { label: "Solo", items: MODES.filter((m) => !m.teams) },
+    { label: "Team formats", items: MODES.filter((m) => m.teams) },
+  ] as const;
 
   let ui = $state<SlowUiState>({
     phase: "IDLE",
@@ -263,10 +271,6 @@
     client.sendControl({ t: "sticker", stickerId, x, y });
   }
 
-  function formatTime(sec: number): string {
-    return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
-  }
-
   function stickerEmoji(id: string): string {
     return STICKERS.find((s) => s.id === id)?.emoji ?? "✨";
   }
@@ -334,6 +338,14 @@
   let modeInfo = $derived(MODES.find((m) => m.id === gameMode) ?? MODES[0]!);
   let usesTeams = $derived(modeInfo.teams);
   let inLobby = $derived(ui.view?.mode === "SCRIBBLE_LOBBY");
+  let mintMembers = $derived(membersOnTeam(0));
+  let pinkMembers = $derived(membersOnTeam(1));
+  let memberCount = $derived(ui.view?.members.length ?? 0);
+  let pendingCount = $derived(ui.view?.pendingKnocks.length ?? 0);
+  let activeChatInfoTab = $derived(isHost ? chatInfoTab : "people");
+  let teamsReady = $derived(
+    !usesTeams ? memberCount >= 2 : mintMembers.length >= 2 && pinkMembers.length >= 2,
+  );
   let scoreboardTeams = $derived(
     usesTeams && ui.view?.scribble ? ui.view.scribble.teamScores : null,
   );
@@ -480,7 +492,7 @@
   $effect(() => {
     const mode = ui.view?.mode ?? "";
     if (mode !== prevMode) {
-      if (mode === "SCRIBBLE_CHOOSING" && ui.view?.scribble?.drawerUserId === ui.userId) sfx("turn");
+      if (mode === "SCRIBBLE_CHOOSING" && isArtist) sfx("turn");
       if (mode === "SCRIBBLE_ROUND_END") sfx("end");
       prevMode = mode;
     }
@@ -493,6 +505,14 @@
     prevLeft = left;
   });
 </script>
+
+{#snippet rosterMember(m: NonNullable<SlowUiState["view"]>["members"][number])}
+  <Avatar index={m.avatar} size={30} />
+  <span class="grow truncate">{m.nickname}</span>
+  {#if m.userId === ui.userId}<span class="tag tag--accent">you</span>{/if}
+  {#if m.userId === ui.view?.hostUserId}<span class="tag">host</span>{/if}
+  {#if !m.connected}<span class="tag">offline</span>{/if}
+{/snippet}
 
 {#snippet stickerLayer()}
   <div class="sticker-layer">
@@ -718,16 +738,6 @@
             Skip turn
           </button>
         {/if}
-        <button
-          class="btn btn-sm"
-          class:has-badge={(ui.view?.pendingKnocks.length ?? 0) > 0}
-          onclick={() => (showKnockDrawer = !showKnockDrawer)}
-        >
-          Requests
-          {#if (ui.view?.pendingKnocks.length ?? 0) > 0}
-            <span class="badge">{ui.view?.pendingKnocks.length}</span>
-          {/if}
-        </button>
       {/if}
       <button
         class="round-btn round-btn--sm"
@@ -755,133 +765,111 @@
     </div>
   {/if}
 
-  <main class="workspace-grid">
-    <aside class="sidebar sidebar--left">
-      {#if isHost && showKnockDrawer && (ui.view?.pendingKnocks.length ?? 0) > 0}
-        <section class="panel knocks">
-          <h2 class="panel-title">
-            Join requests <span class="count">{ui.view?.pendingKnocks.length ?? 0}</span>
-          </h2>
-          <ul class="knocks-list">
-            {#each ui.view?.pendingKnocks ?? [] as knock (knock.userId)}
-              <li class="knock-item">
-                <div class="row">
-                  <span class="avatar-wrap"><Avatar index={knock.avatar} size={28} /></span>
-                  <span class="grow truncate person-name">{knock.nickname}</span>
-                </div>
-                <div class="knock-actions">
-                  <button
-                    class="btn btn-primary btn-sm"
-                    onclick={() => client.sendControl({ t: "host_approve", userId: knock.userId })}
-                  >
-                    Let in
-                  </button>
-                  <button
-                    class="btn btn-sm"
-                    onclick={() =>
-                      client.sendControl({ t: "host_reject", userId: knock.userId, deny: false })}
-                  >
-                    Decline
-                  </button>
-                  <button
-                    class="btn btn-ghost btn-sm text-danger"
-                    onclick={() =>
-                      client.sendControl({ t: "host_reject", userId: knock.userId, deny: true })}
-                  >
-                    Block
-                  </button>
-                </div>
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/if}
+  <main class="workspace-grid" class:is-lobby={inLobby} class:no-left={!inHangout && !inLobby}>
+    {#if inHangout || inLobby}
+      <aside class="sidebar sidebar--left">
+        {#if inHangout}
+          <section class="panel queue-panel">
+            <h2 class="panel-title">
+              Up next <span class="count">{ui.view?.youtube.queue.length ?? 0}</span>
+            </h2>
 
-      <section class="panel people-panel">
-        <h2 class="panel-title">
-          People <span class="count">{ui.view?.members.length ?? 0}</span>
-        </h2>
-        <ul class="people">
-          {#each ui.view?.members ?? [] as member (member.userId)}
-            <li class:is-offline={!member.connected} class:is-drawer-row={member.isDrawer}>
-              <span class="avatar-wrap" class:is-drawer={member.isDrawer}>
-                <Avatar index={member.avatar} size={30} />
-              </span>
-              <span class="grow truncate person-name">
-                {member.nickname}
-                {#if member.userId === ui.view?.hostUserId}<span class="tag">host</span>{/if}
-                {#if usesTeams && ui.view?.mode !== "HANGOUT_FREE"}<span
-                    class="tag tag--team{member.team}">{TEAM_LABELS[member.team]}</span
-                  >{/if}
-                {#if member.isDrawer}<span class="tag tag--accent">drawing</span>{/if}
-                {#if member.solved}<span class="tag tag--ok">guessed</span>{/if}
-                {#if !member.connected}<span class="tag">offline</span>{/if}
-              </span>
-              {#if isScribble}<span class="score mono">{member.score}</span>{/if}
-              {#if isHost && member.userId !== ui.userId}
-                <button
-                  class="icon-btn kick"
-                  title="Remove {member.nickname}"
-                  aria-label="Remove {member.nickname}"
-                  onclick={() =>
-                    client.sendControl({ t: "host_kick", userId: member.userId, ban: false })}
-                >
-                  ×
-                </button>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      </section>
+            <form class="row queue-add" onsubmit={sendYtAdd}>
+              <input
+                class="input grow"
+                placeholder="Paste YouTube link"
+                aria-label="YouTube link or ID"
+                bind:value={ytInput}
+              />
+              <button class="btn btn-primary btn-sm" type="submit" disabled={!ytInput.trim()}>
+                Add
+              </button>
+            </form>
 
-      {#if inHangout}
-        <section class="panel queue-panel">
-          <h2 class="panel-title">
-            Up next <span class="count">{ui.view?.youtube.queue.length ?? 0}</span>
-          </h2>
+            {#if (ui.view?.youtube.queue.length ?? 0) > 0}
+              <ul class="queue-list">
+                {#each ui.view?.youtube.queue ?? [] as item, i (item.id)}
+                  <li class="queue-item">
+                    <span class="queue-index mono">{i + 1}</span>
+                    <div class="queue-info grow">
+                      <span class="queue-item-title truncate">{item.title}</span>
+                      <span class="queue-by truncate">Added by {item.addedByNickname}</span>
+                    </div>
+                    {#if isHost || item.addedByUserId === ui.userId}
+                      <button
+                        class="icon-btn"
+                        aria-label="Remove {item.title}"
+                        onclick={() => client.sendControl({ t: "yt_remove", queueItemId: item.id })}
+                      >
+                        ×
+                      </button>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="queue-empty">Queue is empty. Add a link above to line up videos.</p>
+            {/if}
+          </section>
+        {:else if inLobby && ui.view}
+          <section class="panel format-panel" aria-label="Game format">
+            <h2 class="panel-title">Game format</h2>
 
-          <form class="row queue-add" onsubmit={sendYtAdd}>
-            <input
-              class="input grow"
-              placeholder="Paste YouTube link"
-              aria-label="YouTube link or ID"
-              bind:value={ytInput}
-            />
-            <button class="btn btn-primary btn-sm" type="submit" disabled={!ytInput.trim()}>
-              Add
-            </button>
-          </form>
-
-          {#if (ui.view?.youtube.queue.length ?? 0) > 0}
-            <ul class="queue-list">
-              {#each ui.view?.youtube.queue ?? [] as item, i (item.id)}
-                <li class="queue-item">
-                  <span class="queue-index mono">{i + 1}</span>
-                  <div class="queue-info grow">
-                    <span class="queue-item-title truncate">{item.title}</span>
-                    <span class="queue-by truncate">Added by {item.addedByNickname}</span>
-                  </div>
-                  {#if isHost || item.addedByUserId === ui.userId}
+            <div class="format-list" role="radiogroup" aria-label="Game mode">
+              {#each MODE_GROUPS as group (group.label)}
+                <div class="format-group">
+                  <div class="format-label">{group.label}</div>
+                  {#each group.items as m (m.id)}
                     <button
-                      class="icon-btn"
-                      aria-label="Remove {item.title}"
-                      onclick={() => client.sendControl({ t: "yt_remove", queueItemId: item.id })}
+                      class="format-item"
+                      class:is-active={gameMode === m.id}
+                      role="radio"
+                      aria-checked={gameMode === m.id}
+                      disabled={!isHost}
+                      onclick={() => client.sendControl({ t: "host_game_settings", gameMode: m.id })}
                     >
-                      ×
+                      <span class="format-item-name">{m.name}</span>
+                      <span class="mode-tag">{m.tag}</span>
                     </button>
-                  {/if}
-                </li>
+                  {/each}
+                </div>
               {/each}
-            </ul>
-          {:else}
-            <p class="queue-empty">Queue is empty. Add a link above to line up videos.</p>
-          {/if}
-        </section>
-      {/if}
-    </aside>
+            </div>
+
+            {#if isHost}
+              <div class="format-settings">
+                <label class="format-opt">
+                  <span>Rounds</span>
+                  <select class="setup-select" bind:value={scribbleRounds}>
+                    {#each [1, 2, 3, 4, 5, 6, 8, 10] as r (r)}
+                      <option value={r}>{r}</option>
+                    {/each}
+                  </select>
+                </label>
+                {#if gameMode === "steal"}
+                  <div class="format-opt-note">
+                    <span>Turn time</span>
+                    <strong>45s + 15s</strong>
+                  </div>
+                {:else}
+                  <label class="format-opt">
+                    <span>Turn time</span>
+                    <select class="setup-select" bind:value={scribbleDrawSeconds}>
+                      {#each [40, 60, 80, 100, 120] as s (s)}
+                        <option value={s}>{s}s</option>
+                      {/each}
+                    </select>
+                  </label>
+                {/if}
+              </div>
+            {/if}
+          </section>
+        {/if}
+      </aside>
+    {/if}
 
     <section class="stage-col">
-      {#if ui.view?.scribble}
+      {#if ui.view?.scribble && !inLobby}
         <div class="game-strip">
           <span class="game-meta">
             {ui.view.scribble.round > 0
@@ -904,7 +892,7 @@
             <span
               class="game-timer"
               class:is-low={scribbleTimeLeftSec > 0 && scribbleTimeLeftSec <= 10}
-              >{formatTime(scribbleTimeLeftSec)}</span
+              >{fmtTime(scribbleTimeLeftSec)}</span
             >
           {/if}
         </div>
@@ -921,25 +909,6 @@
               {scoreboardTeams[1]}
               <b>Pink</b>
             </span>
-          </div>
-        {:else if gameMode === "coop"}
-          <div class="coop" aria-label="Shared goal">
-            <div
-              class="coop-bar"
-              role="progressbar"
-              aria-valuemin="0"
-              aria-valuemax={ui.view.scribble.coopGoal}
-              aria-valuenow={Math.min(ui.view.scribble.coopScore, ui.view.scribble.coopGoal)}
-            >
-              <div
-                class="coop-fill"
-                style="width: {Math.min(
-                  100,
-                  (ui.view.scribble.coopScore / Math.max(1, ui.view.scribble.coopGoal)) * 100,
-                )}%"
-              ></div>
-            </div>
-            <span class="coop-num">{ui.view.scribble.coopScore} / {ui.view.scribble.coopGoal}</span>
           </div>
         {/if}
         {#if gameMode === "race" && ui.view.mode === "SCRIBBLE_DRAWING"}
@@ -1036,81 +1005,121 @@
         </section>
       {/if}
 
-      <div class="canvas-wrap" class:canvas-wrap--setup={inLobby} hidden={inHangout}>
+      {#if inLobby && ui.view}
+        <section class="game-setup" aria-label="Game setup">
+          {@render stickerLayer()}
+
+          {#if ui.view.scribble?.result}
+            <div class="result-banner">
+              <strong>Game over</strong>
+              <span>{ui.view.scribble.result}</span>
+            </div>
+          {/if}
+
+          <header class="setup-hero">
+            <div class="setup-hero-top">
+              <div class="setup-hero-title">
+                <h2 class="dialog-title">{modeInfo.name}</h2>
+                <span class="mode-tag is-hero">{modeInfo.tag}</span>
+              </div>
+              <span class="chip setup-count">
+                {memberCount} {memberCount === 1 ? "player" : "players"}
+              </span>
+            </div>
+            <p class="setup-hero-blurb">{modeInfo.blurb}</p>
+          </header>
+
+          <div class="setup-roster">
+            {#if usesTeams}
+              <div class="setup-section-head">
+                <h3 class="setup-section-title">Pick your team</h3>
+                <span class="setup-status" class:is-ready={teamsReady}>
+                  {teamsReady ? "Teams ready" : "Need at least 2 players per team"}
+                </span>
+              </div>
+              <div class="teams-grid">
+                {#each [0, 1] as t (t)}
+                  {@const teamMembers = t === 0 ? mintMembers : pinkMembers}
+                  <div class="team-col team-col--{t}">
+                    <div class="team-head">
+                      <span class="team-title">
+                        <span class="team-dot" aria-hidden="true"></span>
+                        <b>Team {TEAM_LABELS[t]}</b>
+                        <span class="team-count">{teamMembers.length}</span>
+                      </span>
+                      {#if me?.team === t}
+                        <span class="team-you">Your team</span>
+                      {:else}
+                        <button
+                          class="btn btn-sm"
+                          onclick={() =>
+                            client.sendControl({ t: "set_team", team: t === 0 ? 0 : 1 })}
+                        >
+                          Join
+                        </button>
+                      {/if}
+                    </div>
+                    <ul class="team-members">
+                      {#each teamMembers as m (m.userId)}
+                        <li class:is-offline={!m.connected}>{@render rosterMember(m)}</li>
+                      {:else}
+                        <li class="team-empty">No players yet — click Join</li>
+                      {/each}
+                    </ul>
+                  </div>
+                {/each}
+              </div>
+            {:else}
+              <div class="setup-section-head">
+                <h3 class="setup-section-title">Players</h3>
+                <div class="setup-section-badges">
+                  <span class="setup-format-note">No teams — everyone plays for their own score</span>
+                  <span class="setup-status" class:is-ready={teamsReady}>
+                    {teamsReady ? "Ready to start" : "Need at least 2 players"}
+                  </span>
+                </div>
+              </div>
+              <ul class="solo-roster">
+                {#each ui.view.members as m (m.userId)}
+                  <li class="solo-chip" class:is-offline={!m.connected}>{@render rosterMember(m)}</li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+
+          <footer class="setup-footer">
+            {#if isHost}
+              <span class="setup-summary">
+                {scribbleRounds} {scribbleRounds === 1 ? "round" : "rounds"} · {gameMode === "steal"
+                  ? "45s + 15s steal"
+                  : `${scribbleDrawSeconds}s per turn`}
+              </span>
+              <button
+                class="btn btn-primary btn-lg setup-start"
+                onclick={() =>
+                  client.sendControl({
+                    t: "host_scribble_start",
+                    rounds: scribbleRounds,
+                    drawSeconds: scribbleDrawSeconds,
+                  })}
+              >
+                Start game
+              </button>
+            {:else}
+              <p class="setup-wait">Waiting for the host to start the game…</p>
+            {/if}
+          </footer>
+        </section>
+      {/if}
+
+      <div class="canvas-wrap" hidden={inHangout || inLobby}>
         <canvas bind:this={fillCanvasEl} class="canvas-layer"></canvas>
         <canvas bind:this={strokeCanvasEl} class="canvas-layer"></canvas>
         <canvas bind:this={liveCanvasEl} class="canvas-layer canvas-layer--live"></canvas>
 
         {@render stickerLayer()}
 
-        {#if inLobby && ui.view}
-          <div class="overlay-banner overlay-banner--setup">
-            <div class="setup">
-              {#if ui.view.scribble?.result}
-                <div class="result-banner">
-                  <strong>Game over</strong>
-                  <span>{ui.view.scribble.result}</span>
-                </div>
-              {/if}
-              <h2 class="dialog-title">{isHost ? "Pick a game mode" : "Game mode"}</h2>
-              <div class="mode-grid" role="radiogroup" aria-label="Game mode">
-                {#each MODES as m (m.id)}
-                  <button
-                    class="mode-card"
-                    class:is-active={gameMode === m.id}
-                    role="radio"
-                    aria-checked={gameMode === m.id}
-                    disabled={!isHost}
-                    onclick={() => client.sendControl({ t: "host_game_settings", gameMode: m.id })}
-                  >
-                    <span class="mode-name">{m.name}</span>
-                    <span class="mode-blurb">{m.blurb}</span>
-                  </button>
-                {/each}
-              </div>
-
-              {#if usesTeams}
-                <div class="teams">
-                  {#each [0, 1] as t (t)}
-                    <div class="team-col team-col--{t}">
-                      <div class="team-head">
-                        <b>Team {TEAM_LABELS[t]}</b>
-                        {#if me?.team !== t}
-                          <button
-                            class="btn btn-sm"
-                            onclick={() =>
-                              client.sendControl({ t: "set_team", team: t === 0 ? 0 : 1 })}
-                          >
-                            Join
-                          </button>
-                        {/if}
-                      </div>
-                      <ul>
-                        {#each membersOnTeam(t) as m (m.userId)}
-                          <li><Avatar index={m.avatar} size={22} /> {m.nickname}</li>
-                        {:else}
-                          <li class="empty">Nobody yet</li>
-                        {/each}
-                      </ul>
-                    </div>
-                  {/each}
-                </div>
-              {/if}
-
-              {#if isHost}
-                <button
-                  class="btn btn-primary btn-lg"
-                  onclick={() =>
-                    client.sendControl({ t: "host_scribble_start", rounds: 3, drawSeconds: 80 })}
-                >
-                  Start game
-                </button>
-              {:else}
-                <p class="muted">Waiting for the host to start.</p>
-              {/if}
-            </div>
-          </div>
-        {:else if ui.view?.mode === "SCRIBBLE_CHOOSING" && ui.view.scribble?.wordChoices}
+        {#if ui.view?.mode === "SCRIBBLE_CHOOSING" && ui.view.scribble?.wordChoices}
           <div class="overlay-banner">
             <div class="dialog">
               <h2 class="dialog-title">Pick a word to draw</h2>
@@ -1148,7 +1157,7 @@
         {/if}
       </div>
 
-      {#if !inHangout}
+      {#if !inHangout && !inLobby}
         <div class="toolbar" class:is-disabled={!canDraw} role="toolbar" aria-label="Drawing tools">
           <div class="tool-group">
             <button
@@ -1248,120 +1257,315 @@
 
     <aside class="sidebar sidebar--right">
       <section class="panel chat-box chat-thread">
-        <header class="chat-head">
-          <span class="chat-group-avatar" aria-hidden="true">
-            <svg viewBox="0 0 24 24">
-              <circle cx="9" cy="8" r="3.2" /><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5" />
-              <circle cx="17" cy="9" r="2.4" /><path d="M16.5 13.8c2.6 0 4.5 1.7 4.5 4.2" />
-            </svg>
-          </span>
-          <div class="chat-head-text">
-            <div class="chat-title truncate">{isScribble ? "Guesses & chat" : "Room chat"}</div>
-            <div class="chat-sub truncate">{chatSubtitle}</div>
-          </div>
-        </header>
-
-        {#if canUseGuessedChat}
-          <div class="chat-tabs" role="tablist">
-            <button
-              role="tab"
-              aria-selected={activeChatTab === "public"}
-              class:is-active={activeChatTab === "public"}
-              onclick={() => selectChatTab("public")}
-            >
-              Everyone
-            </button>
-            <button
-              role="tab"
-              aria-selected={activeChatTab === "guessed"}
-              class:is-active={activeChatTab === "guessed"}
-              onclick={() => selectChatTab("guessed")}
-            >
-              Solvers
-            </button>
-          </div>
-        {/if}
-
-        <div class="chat-log" bind:this={chatLogEl} onscroll={onChatScroll} aria-live="polite">
-          {#each chatRows as row (row.key)}
-            {#if row.kind === "day"}
-              <div class="chat-day"><span>{row.label}</span></div>
-            {:else if row.kind === "note"}
-              <div class="chat-note" class:chat-note--whisper={row.entry.channel === "whisper"}>
-                <span>{row.entry.text}</span>
-              </div>
-            {:else}
-              {@const avatar = memberAvatar(row.entry.userId)}
-              <div class="chat-msg" class:chat-msg--mine={row.mine} class:chat-msg--first={row.first}>
-                {#if !row.mine}
-                  <span class="chat-avatar">
-                    {#if row.first && avatar !== null}<Avatar index={avatar} size={28} />{/if}
+        <header class="chat-head" class:is-open={chatPanelOpen}>
+          <button
+            type="button"
+            class="chat-head-main"
+            aria-expanded={chatPanelOpen}
+            aria-label={chatPanelOpen ? "Back to messages" : "Show people and join requests"}
+            onclick={() => {
+              if (chatPanelOpen) {
+                chatPanelOpen = false;
+              } else {
+                chatInfoTab = "people";
+                chatPanelOpen = true;
+              }
+            }}
+          >
+            <span class="chat-group-avatar" aria-hidden="true">
+              {#if chatPanelOpen}
+                <svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" /></svg>
+              {:else}
+                <svg viewBox="0 0 24 24">
+                  <circle cx="9" cy="8" r="3.2" /><path d="M3 19c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5" />
+                  <circle cx="17" cy="9" r="2.4" /><path d="M16.5 13.8c2.6 0 4.5 1.7 4.5 4.2" />
+                </svg>
+              {/if}
+            </span>
+            <div class="chat-head-text">
+              <div class="chat-title-row">
+                <span class="chat-title truncate">{isScribble ? "Guesses & chat" : "Room chat"}</span>
+                {#if isHost && pendingCount > 0 && chatPanelOpen}
+                  <span class="chat-ping" aria-label="{pendingCount} pending requests">
+                    <span class="chat-ping-dot" aria-hidden="true"></span>
+                    {pendingCount}
                   </span>
                 {/if}
-                <div class="chat-bubble">
-                  {#if row.first && !row.mine && row.entry.nickname}
-                    <span class="chat-sender" style="color: {nameColor(row.entry.userId)}"
-                      >{row.entry.nickname}</span
-                    >
-                  {/if}
-                  <span class="chat-text">{row.entry.text}</span>
-                  <time class="chat-time" datetime={new Date(row.entry.ts).toISOString()}
-                    >{formatClock(row.entry.ts)}</time
-                  >
-                </div>
               </div>
-            {/if}
-          {:else}
-            <p class="chat-empty">No messages yet. Say hi.</p>
-          {/each}
-        </div>
+              <div class="chat-sub truncate">
+                {chatPanelOpen ? "Back to messages" : chatSubtitle}
+              </div>
+            </div>
+            <span class="chat-head-caret" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                {#if chatPanelOpen}
+                  <path d="M18 6L6 18M6 6l12 12" />
+                {:else}
+                  <path d="M9 6l6 6-6 6" />
+                {/if}
+              </svg>
+            </span>
+          </button>
 
-        {#if showStickers}
-          <div class="chat-stickers" role="group" aria-label="Send a sticker to the screen">
-            {#each STICKERS as st (st.id)}
-              <button
-                type="button"
-                class="chat-sticker"
-                aria-label="Send {st.id} sticker"
-                onclick={() => popSticker(st.id)}>{st.emoji}</button
-              >
-            {/each}
-          </div>
-        {/if}
-
-        <form class="chat-composer" onsubmit={sendChatSubmit}>
-          <div class="chat-field">
+          {#if isHost && pendingCount > 0 && !chatPanelOpen}
             <button
               type="button"
-              class="chat-icon"
-              aria-label="Stickers"
-              title="Stickers pop up on screen"
-              aria-pressed={showStickers}
-              onclick={() => (showStickers = !showStickers)}
+              class="chat-ping-btn"
+              title="{pendingCount} join {pendingCount === 1 ? 'request' : 'requests'}"
+              aria-label="{pendingCount} pending join {pendingCount === 1 ? 'request' : 'requests'}"
+              onclick={() => {
+                chatInfoTab = "requests";
+                chatPanelOpen = true;
+              }}
             >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <circle cx="12" cy="12" r="9" /><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0M9 9.8h.01M15 9.8h.01" />
-              </svg>
+              <span class="chat-ping-dot" aria-hidden="true"></span>
+              <span>{pendingCount}</span>
             </button>
-            <input
-              class="chat-input"
-              maxlength="300"
-              autocomplete="off"
-              aria-label="Message"
-              placeholder={activeChatTab === "guessed"
-                ? "Message other solvers"
-                : isScribble
-                  ? gameMode === "race"
-                    ? "Guess for your team"
-                    : "Type your guess"
-                  : "Type a message"}
-              bind:value={chatInput}
-            />
+          {/if}
+        </header>
+
+        {#if chatPanelOpen}
+          <div class="chat-drawer">
+            {#if isHost}
+              <div class="drawer-switch" role="tablist" aria-label="Room participants">
+                <span
+                  class="drawer-switch-thumb"
+                  class:is-right={activeChatInfoTab === "requests"}
+                  aria-hidden="true"
+                ></span>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeChatInfoTab === "people"}
+                  class:is-active={activeChatInfoTab === "people"}
+                  onclick={() => (chatInfoTab = "people")}
+                >
+                  People <span class="drawer-count">{memberCount}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeChatInfoTab === "requests"}
+                  class:is-active={activeChatInfoTab === "requests"}
+                  onclick={() => (chatInfoTab = "requests")}
+                >
+                  Requests
+                  {#if pendingCount > 0}
+                    <span class="drawer-req-badge">
+                      <span class="chat-ping-dot" aria-hidden="true"></span>
+                      {pendingCount}
+                    </span>
+                  {:else}
+                    <span class="drawer-count">0</span>
+                  {/if}
+                </button>
+              </div>
+            {:else}
+              <div class="drawer-bar">
+                <span>People</span>
+                <span class="drawer-count">{memberCount}</span>
+              </div>
+            {/if}
+
+            <div class="drawer-viewport">
+              <div class="drawer-track" class:is-requests={activeChatInfoTab === "requests"}>
+                <div class="drawer-pane">
+                  <ul class="people">
+                    {#each ui.view?.members ?? [] as member (member.userId)}
+                      <li class:is-offline={!member.connected} class:is-drawer-row={member.isDrawer}>
+                        <span class="avatar-wrap" class:is-drawer={member.isDrawer}>
+                          <Avatar index={member.avatar} size={30} />
+                        </span>
+                        <span class="grow truncate person-name">
+                          {member.nickname}
+                          {#if member.userId === ui.userId}<span class="tag tag--accent">you</span>{/if}
+                          {#if member.userId === ui.view?.hostUserId}<span class="tag">host</span>{/if}
+                          {#if usesTeams && ui.view?.mode !== "HANGOUT_FREE"}<span
+                              class="tag tag--team{member.team}">{TEAM_LABELS[member.team]}</span
+                            >{/if}
+                          {#if member.isDrawer}<span class="tag tag--accent">drawing</span>{/if}
+                          {#if member.solved}<span class="tag tag--ok">guessed</span>{/if}
+                          {#if !member.connected}<span class="tag">offline</span>{/if}
+                        </span>
+                        {#if isScribble}<span class="score mono">{member.score}</span>{/if}
+                        {#if isHost && member.userId !== ui.userId}
+                          <button
+                            class="icon-btn kick"
+                            title="Remove {member.nickname}"
+                            aria-label="Remove {member.nickname}"
+                            onclick={() =>
+                              client.sendControl({ t: "host_kick", userId: member.userId, ban: false })}
+                          >
+                            ×
+                          </button>
+                        {/if}
+                      </li>
+                    {/each}
+                  </ul>
+                </div>
+
+                {#if isHost}
+                  <div class="drawer-pane">
+                    {#if pendingCount > 0}
+                      <ul class="knocks-list">
+                        {#each ui.view?.pendingKnocks ?? [] as knock (knock.userId)}
+                          <li class="knock-item">
+                            <div class="row">
+                              <span class="avatar-wrap"><Avatar index={knock.avatar} size={28} /></span>
+                              <span class="grow truncate person-name">{knock.nickname}</span>
+                            </div>
+                            <div class="knock-actions">
+                              <button
+                                class="btn btn-primary btn-sm"
+                                onclick={() =>
+                                  client.sendControl({ t: "host_approve", userId: knock.userId })}
+                              >
+                                Let in
+                              </button>
+                              <button
+                                class="btn btn-sm"
+                                onclick={() =>
+                                  client.sendControl({
+                                    t: "host_reject",
+                                    userId: knock.userId,
+                                    deny: false,
+                                  })}
+                              >
+                                Decline
+                              </button>
+                              <button
+                                class="btn btn-ghost btn-sm text-danger"
+                                onclick={() =>
+                                  client.sendControl({
+                                    t: "host_reject",
+                                    userId: knock.userId,
+                                    deny: true,
+                                  })}
+                              >
+                                Block
+                              </button>
+                            </div>
+                          </li>
+                        {/each}
+                      </ul>
+                    {:else}
+                      <div class="drawer-empty">
+                        <p>No pending join requests right now.</p>
+                        {#if ui.inviteCode}
+                          <button class="btn btn-sm" onclick={copyInviteLink}>
+                            {copySuccess ? "Link copied" : "Copy invite link"}
+                          </button>
+                        {/if}
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            </div>
           </div>
-          <button class="chat-send" type="submit" aria-label="Send" disabled={!chatInput.trim()}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5l17-8.5-17-8.5 2.6 7.6L14 12l-7.9 1z" /></svg>
-          </button>
-        </form>
+        {:else}
+          {#if canUseGuessedChat}
+            <div class="chat-tabs" role="tablist">
+              <button
+                role="tab"
+                aria-selected={activeChatTab === "public"}
+                class:is-active={activeChatTab === "public"}
+                onclick={() => selectChatTab("public")}
+              >
+                Everyone
+              </button>
+              <button
+                role="tab"
+                aria-selected={activeChatTab === "guessed"}
+                class:is-active={activeChatTab === "guessed"}
+                onclick={() => selectChatTab("guessed")}
+              >
+                Solvers
+              </button>
+            </div>
+          {/if}
+
+          <div class="chat-log" bind:this={chatLogEl} onscroll={onChatScroll} aria-live="polite">
+            {#each chatRows as row (row.key)}
+              {#if row.kind === "day"}
+                <div class="chat-day"><span>{row.label}</span></div>
+              {:else if row.kind === "note"}
+                <div class="chat-note" class:chat-note--whisper={row.entry.channel === "whisper"}>
+                  <span>{row.entry.text}</span>
+                </div>
+              {:else}
+                {@const avatar = memberAvatar(row.entry.userId)}
+                <div class="chat-msg" class:chat-msg--mine={row.mine} class:chat-msg--first={row.first}>
+                  {#if !row.mine}
+                    <span class="chat-avatar">
+                      {#if row.first && avatar !== null}<Avatar index={avatar} size={28} />{/if}
+                    </span>
+                  {/if}
+                  <div class="chat-bubble">
+                    {#if row.first && !row.mine && row.entry.nickname}
+                      <span class="chat-sender" style="color: {nameColor(row.entry.userId)}"
+                        >{row.entry.nickname}</span
+                      >
+                    {/if}
+                    <span class="chat-text">{row.entry.text}</span>
+                    <time class="chat-time" datetime={new Date(row.entry.ts).toISOString()}
+                      >{formatClock(row.entry.ts)}</time
+                    >
+                  </div>
+                </div>
+              {/if}
+            {:else}
+              <p class="chat-empty">No messages yet. Say hi.</p>
+            {/each}
+          </div>
+
+          {#if showStickers}
+            <div class="chat-stickers" role="group" aria-label="Send a sticker to the screen">
+              {#each STICKERS as st (st.id)}
+                <button
+                  type="button"
+                  class="chat-sticker"
+                  aria-label="Send {st.id} sticker"
+                  onclick={() => popSticker(st.id)}>{st.emoji}</button
+                >
+              {/each}
+            </div>
+          {/if}
+
+          <form class="chat-composer" onsubmit={sendChatSubmit}>
+            <div class="chat-field">
+              <button
+                type="button"
+                class="chat-icon"
+                aria-label="Stickers"
+                title="Stickers pop up on screen"
+                aria-pressed={showStickers}
+                onclick={() => (showStickers = !showStickers)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" /><path d="M8.5 14.2a4.2 4.2 0 0 0 7 0M9 9.8h.01M15 9.8h.01" />
+                </svg>
+              </button>
+              <input
+                class="chat-input"
+                maxlength="300"
+                autocomplete="off"
+                aria-label="Message"
+                placeholder={activeChatTab === "guessed"
+                  ? "Message other solvers"
+                  : isScribble
+                    ? gameMode === "race"
+                      ? "Guess for your team"
+                      : "Type your guess"
+                    : "Type a message"}
+                bind:value={chatInput}
+              />
+            </div>
+            <button class="chat-send" type="submit" aria-label="Send" disabled={!chatInput.trim()}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 20.5l17-8.5-17-8.5 2.6 7.6L14 12l-7.9 1z" /></svg>
+            </button>
+          </form>
+        {/if}
       </section>
     </aside>
   </main>
