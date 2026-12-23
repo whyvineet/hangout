@@ -30,6 +30,7 @@ import {
   solveGuess,
 } from "@hangout/protocol";
 import { TokenBucketLimiter } from "./rateLimiter.js";
+import { type QueueItem, YouTubeQueue } from "./youtubeQueue.js";
 import { buildMaskedWord, pickWordChoices } from "./words.js";
 import { extractYouTubeVideoId, type VideoVerifier } from "./youtubeVerifier.js";
 
@@ -109,14 +110,6 @@ class Board {
   readonly tombstones = new Map<string, Set<number>>();
 }
 
-interface QueueItem {
-  readonly id: string;
-  readonly videoId: string;
-  readonly title: string;
-  readonly addedByUserId: string;
-  readonly addedByNickname: string;
-}
-
 interface ScribbleInternalState {
   round: number;
   maxRounds: number;
@@ -185,13 +178,7 @@ export class RoomActor {
   private readonly fillLimiter = new TokenBucketLimiter(4, 1);
   private readonly controlLimiter = new TokenBucketLimiter(15, 5);
 
-  // YouTube state
-  private ytVideoId: string | null = null;
-  private ytTitle: string | null = null;
-  private ytStartedAtServerMs = 0;
-  private ytPausedOffset = 0;
-  private ytIsPlaying = false;
-  private ytQueue: QueueItem[] = [];
+  private readonly youtube = new YouTubeQueue();
 
   // Scribble state
   private scribble: ScribbleInternalState | null = null;
@@ -946,7 +933,7 @@ export class RoomActor {
       this.sendError(member, "INVALID_YOUTUBE_URL", "Could not parse a valid YouTube video ID.");
       return;
     }
-    if (this.ytQueue.length >= MAX_QUEUE_LENGTH) {
+    if (this.youtube.length >= MAX_QUEUE_LENGTH) {
       this.sendError(member, "QUEUE_FULL", "The YouTube queue is full.");
       return;
     }
@@ -969,23 +956,18 @@ export class RoomActor {
       addedByNickname: member.nickname,
     };
 
-    if (!this.ytVideoId) {
-      this.playVideo(item);
-    } else {
-      this.ytQueue.push(item);
-    }
+    this.youtube.add(item);
     this.broadcastRoomState();
   }
 
   private handleYtRemove(member: MemberRecord, queueItemId: string): void {
     if (this.mode !== "HANGOUT_FREE") return;
-    const idx = this.ytQueue.findIndex((q) => q.id === queueItemId);
-    if (idx === -1) return;
-    const item = this.ytQueue[idx]!;
+    const item = this.youtube.find(queueItemId);
+    if (!item) return;
     if (member.userId !== this.hostUserId && item.addedByUserId !== member.userId) {
       return;
     }
-    this.ytQueue.splice(idx, 1);
+    this.youtube.remove(queueItemId);
     this.broadcastRoomState();
   }
 
@@ -996,23 +978,10 @@ export class RoomActor {
   ): void {
     if (member.userId !== this.hostUserId) return;
     if (this.mode !== "HANGOUT_FREE") return;
-    const now = Date.now();
-    if (action === "play") {
-      if (!this.ytVideoId) {
-        this.advanceQueue();
-      } else if (!this.ytIsPlaying) {
-        this.ytStartedAtServerMs = now - this.ytPausedOffset * 1000;
-        this.ytIsPlaying = true;
-      }
-    } else if (action === "pause") {
-      this.pauseYoutube();
-    } else if (action === "seek") {
-      const target = Math.max(0, offsetSec ?? 0);
-      this.ytPausedOffset = target;
-      this.ytStartedAtServerMs = now - target * 1000;
-    } else if (action === "next") {
-      this.advanceQueue();
-    }
+    if (action === "play") this.youtube.play();
+    else if (action === "pause") this.youtube.pause();
+    else if (action === "seek") this.youtube.seek(offsetSec ?? 0);
+    else if (action === "next") this.youtube.advance();
     this.broadcastRoomState();
   }
 
@@ -1022,46 +991,18 @@ export class RoomActor {
     videoId: string,
     errorCode?: number,
   ): void {
-    if (!this.ytVideoId || this.ytVideoId !== videoId) return;
+    if (this.youtube.currentVideoId !== videoId) return;
     if (event === "error" && (errorCode === 101 || errorCode === 150)) {
       this.broadcastSystemChat(
         `Skipped unembeddable YouTube video (${videoId}, error ${errorCode}).`,
       );
-      this.advanceQueue();
+      this.youtube.advance();
       this.broadcastRoomState();
       return;
     }
-    if (event === "ended" && member.userId === this.hostUserId && this.ytIsPlaying) {
-      this.advanceQueue();
+    if (event === "ended" && member.userId === this.hostUserId && this.youtube.playing) {
+      this.youtube.advance();
       this.broadcastRoomState();
-    }
-  }
-
-  /** Freezes the shared video clock at its current position. No-op when already paused. */
-  private pauseYoutube(): void {
-    if (!this.ytIsPlaying) return;
-    this.ytPausedOffset = Math.max(0, (Date.now() - this.ytStartedAtServerMs) / 1000);
-    this.ytIsPlaying = false;
-  }
-
-  private playVideo(item: QueueItem): void {
-    this.ytVideoId = item.videoId;
-    this.ytTitle = item.title;
-    this.ytStartedAtServerMs = Date.now();
-    this.ytPausedOffset = 0;
-    this.ytIsPlaying = true;
-  }
-
-  private advanceQueue(): void {
-    const next = this.ytQueue.shift();
-    if (next) {
-      this.playVideo(next);
-    } else {
-      this.ytVideoId = null;
-      this.ytTitle = null;
-      this.ytStartedAtServerMs = 0;
-      this.ytPausedOffset = 0;
-      this.ytIsPlaying = false;
     }
   }
 
@@ -1116,7 +1057,7 @@ export class RoomActor {
     this.withBoard(this.boardFor(target), () => this.closeOpenStrokeForUser(targetUserId));
 
     // Purge queued tracks on kick (CLAUDE.md 3D)
-    this.ytQueue = this.ytQueue.filter((item) => item.addedByUserId !== targetUserId);
+    this.youtube.removeByUser(targetUserId);
 
     const sock = target.socket;
     target.socket = null;
@@ -1187,7 +1128,7 @@ export class RoomActor {
       this.broadcastSystemChat("Switched to Hangout mode.");
     } else {
       // Nobody has a player in games, so stop the shared clock; the host resumes it in Hangout mode.
-      this.pauseYoutube();
+      this.youtube.pause();
       this.mode = "SCRIBBLE_LOBBY";
       this.initScribbleState();
       this.broadcastSystemChat("Switched to game mode.");
@@ -1985,14 +1926,7 @@ export class RoomActor {
       hostUserId: this.hostUserId,
       members,
       pendingKnocks,
-      youtube: {
-        videoId: this.ytVideoId,
-        title: this.ytTitle,
-        startedAtServerMs: this.ytStartedAtServerMs,
-        pausedOffset: this.ytPausedOffset,
-        isPlaying: this.ytIsPlaying,
-        queue: this.ytQueue.map((q) => ({ ...q })),
-      },
+      youtube: this.youtube.view(),
       scribble: sc
         ? {
             round: sc.round,
