@@ -49,6 +49,7 @@
   let avatarIndex = $state(0);
   let soundOn = $state(true);
   let showHelp = $state(false);
+  let queueMinimized = $state(false);
   let scribbleRounds = $state(3);
   let scribbleDrawSeconds = $state(80);
   let nowTickMs = $state(Date.now());
@@ -765,14 +766,32 @@
     </div>
   {/if}
 
-  <main class="workspace-grid" class:is-lobby={inLobby} class:no-left={!inHangout && !inLobby}>
-    {#if inHangout || inLobby}
+  <main
+    class="workspace-grid"
+    class:is-lobby={inLobby}
+    class:no-left={(!inHangout && !inLobby) || (inHangout && queueMinimized)}
+  >
+    {#if (inHangout && !queueMinimized) || inLobby}
       <aside class="sidebar sidebar--left">
         {#if inHangout}
           <section class="panel queue-panel">
-            <h2 class="panel-title">
-              Up next <span class="count">{ui.view?.youtube.queue.length ?? 0}</span>
-            </h2>
+            <div class="panel-head">
+              <h2 class="panel-title">
+                Up next <span class="count">{ui.view?.youtube.queue.length ?? 0}</span>
+              </h2>
+              <button
+                type="button"
+                class="icon-btn panel-min-btn"
+                title="Minimize Up next"
+                aria-label="Minimize Up next"
+                aria-expanded="true"
+                onclick={() => (queueMinimized = true)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M6 12h12" />
+                </svg>
+              </button>
+            </div>
 
             <form class="row queue-add" onsubmit={sendYtAdd}>
               <input
@@ -917,7 +936,7 @@
       {/if}
 
       {#if inHangout}
-        <section class="yt-section yt-stage">
+        <section class="yt-section yt-stage" class:is-expanded={queueMinimized}>
           <div class="yt-frame-box">
             <!-- inert: nobody can click, focus or key into the YouTube iframe; only the controller below drives it. -->
             <div class="yt-host-wrap" inert>
@@ -931,6 +950,15 @@
                 </svg>
                 <strong>Nothing playing yet</strong>
                 <span>Paste a YouTube link in Up next to watch together.</span>
+                {#if queueMinimized}
+                  <button
+                    type="button"
+                    class="btn btn-yellow btn-sm yt-empty-btn"
+                    onclick={() => (queueMinimized = false)}
+                  >
+                    Open Up next
+                  </button>
+                {/if}
               </div>
             {/if}
             {@render stickerLayer()}
@@ -948,6 +976,20 @@
             {#if ui.mutedFallback}
               <button class="btn btn-yellow btn-sm" onclick={() => ytController?.unlockAudio()}>
                 Turn on sound
+              </button>
+            {/if}
+            {#if queueMinimized}
+              <button
+                type="button"
+                class="btn btn-sm queue-restore-btn"
+                aria-expanded="false"
+                onclick={() => (queueMinimized = false)}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 7h10M4 12h10M4 17h7M17 14v6M14 17h6" />
+                </svg>
+                Up next
+                <span class="queue-restore-count">{ui.view?.youtube.queue.length ?? 0}</span>
               </button>
             {/if}
           </div>

@@ -828,6 +828,21 @@ input[type="range"] {
   border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.panel-min-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .panel-title {
   display: flex;
   align-items: center;
@@ -869,6 +884,9 @@ input[type="range"] {
 .yt-stage {
   flex: none;
   width: min(100%, 1120px, max(320px, calc((100dvh - 230px) * 16 / 9)));
+}
+.yt-stage.is-expanded {
+  width: min(100%, max(320px, calc((100dvh - 210px) * 16 / 9)));
 }
 .yt-frame-box {
   position: relative;
@@ -928,11 +946,36 @@ input[type="range"] {
   font-size: 13px;
   font-weight: 600;
 }
+.yt-empty-btn {
+  margin-top: 6px;
+  pointer-events: auto;
+}
 .yt-meta {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 0 4px;
+}
+.queue-restore-btn {
+  flex: none;
+}
+.queue-restore-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.queue-restore-count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 18px;
 }
 .yt-status {
   flex: none;
@@ -1712,7 +1755,8 @@ input[type="range"] {
   .canvas-wrap,
   .game-strip,
   .scoreboard,
-  .yt-stage {
+  .yt-stage,
+  .yt-stage.is-expanded {
     width: 100%;
   }
   .chat-box {
