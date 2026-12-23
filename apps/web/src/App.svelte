@@ -66,6 +66,7 @@
     inviteCode: "",
     userId: "",
     statusMessage: "",
+    notice: "",
     view: null,
     publicChat: [],
     guessedChat: [],
@@ -333,9 +334,7 @@
   let canSeek = $derived(isHost && Boolean(ui.view?.youtube.videoId) && ytDur > 0);
   let me = $derived(ui.view?.members.find((m) => m.userId === ui.userId) ?? null);
   let isArtist = $derived(ui.view?.scribble?.artistUserIds.includes(ui.userId) ?? false);
-  let canDraw = $derived(
-    ui.view?.mode === "HANGOUT_FREE" || (ui.view?.mode === "SCRIBBLE_DRAWING" && isArtist),
-  );
+  let canDraw = $derived(ui.view?.mode === "SCRIBBLE_DRAWING" && isArtist);
   let gameMode = $derived(ui.view?.gameMode ?? "individual");
   let modeInfo = $derived(MODES.find((m) => m.id === gameMode) ?? MODES[0]!);
   let usesTeams = $derived(modeInfo.teams);
@@ -516,18 +515,8 @@
   let prevSolved = false;
   let prevMode = "";
   let prevLeft = 0;
-  let wasInGame = false;
   $effect(() => {
-    if (inGame) {
-      wasInGame = true;
-      resultDismissed = false;
-    } else if (wasInGame && inLobby) {
-      wasInGame = false;
-      resultDismissed = false;
-    } else if (!isScribble) {
-      wasInGame = false;
-      resultDismissed = false;
-    }
+    if (!inLobby) resultDismissed = false;
   });
   $effect(() => {
     const solved = me?.solved ?? false;
@@ -574,23 +563,28 @@
   </div>
 {/snippet}
 
+{#snippet soundToggle(small = false)}
+  <button
+    class="round-btn"
+    class:round-btn--sm={small}
+    aria-label={soundOn ? "Turn sound off" : "Turn sound on"}
+    aria-pressed={soundOn}
+    onclick={toggleSound}
+  >
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 9v6h4l5 4V5L8 9z" />
+      {#if soundOn}
+        <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" />
+      {:else}
+        <path d="M16 9l5 6M21 9l-5 6" />
+      {/if}
+    </svg>
+  </button>
+{/snippet}
+
 {#snippet helpButtons()}
   <div class="corner-actions">
-    <button
-      class="round-btn"
-      aria-label={soundOn ? "Turn sound off" : "Turn sound on"}
-      aria-pressed={soundOn}
-      onclick={toggleSound}
-    >
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 9v6h4l5 4V5L8 9z" />
-        {#if soundOn}
-          <path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" />
-        {:else}
-          <path d="M16 9l5 6M21 9l-5 6" />
-        {/if}
-      </svg>
-    </button>
+    {@render soundToggle(false)}
     <button class="pill-btn" onclick={() => (showHelp = true)}>
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <circle cx="12" cy="12" r="9" /><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01" />
@@ -784,17 +778,7 @@
           </button>
         {/if}
       {/if}
-      <button
-        class="round-btn round-btn--sm"
-        aria-label={soundOn ? "Turn sound off" : "Turn sound on"}
-        aria-pressed={soundOn}
-        onclick={toggleSound}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M4 9v6h4l5 4V5L8 9z" />
-          {#if soundOn}<path d="M16 9a4 4 0 0 1 0 6" />{:else}<path d="M16 9l5 6M21 9l-5 6" />{/if}
-        </svg>
-      </button>
+      {@render soundToggle(true)}
       <button class="round-btn round-btn--sm" aria-label="How to play" onclick={() => (showHelp = true)}>
         <svg viewBox="0 0 24 24" aria-hidden="true"
           ><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01" /></svg
@@ -806,7 +790,23 @@
 
   {#if ui.statusMessage}
     <div class="strip">
-      <div class="notice grow">{ui.statusMessage}</div>
+      <div class="notice grow" role="status">{ui.statusMessage}</div>
+    </div>
+  {/if}
+  {#if ui.notice}
+    <div class="strip">
+      <div class="notice notice--dismissible grow" role="alert">
+        <span>{ui.notice}</span>
+        <button
+          type="button"
+          class="icon-btn"
+          title="Dismiss"
+          aria-label="Dismiss notice"
+          onclick={() => client.dismissNotice()}
+        >
+          ×
+        </button>
+      </div>
     </div>
   {/if}
 
@@ -1038,21 +1038,6 @@
             >
           {/if}
         </div>
-      {/if}
-
-      {#if ui.view?.scribble && ui.view.mode !== "SCRIBBLE_LOBBY"}
-        {#if scoreboardTeams}
-          <div class="scoreboard" aria-label="Team scores">
-            <span class="team-score team-score--0">
-              <b>Mint</b>
-              {scoreboardTeams[0]}
-            </span>
-            <span class="team-score team-score--1">
-              {scoreboardTeams[1]}
-              <b>Pink</b>
-            </span>
-          </div>
-        {/if}
         {#if gameMode === "race" && ui.view.mode === "SCRIBBLE_DRAWING"}
           <p class="race-note">Your team has a private board. First correct guess wins the turn.</p>
         {/if}
@@ -1473,7 +1458,7 @@
                 ><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></svg
               >
             </button>
-            {#if isHost || (ui.view?.mode === "SCRIBBLE_DRAWING" && canDraw)}
+            {#if canDraw}
               <button
                 class="tool tool--text"
                 title="Clear the canvas"
@@ -1625,7 +1610,7 @@
                             title="Remove {member.nickname}"
                             aria-label="Remove {member.nickname}"
                             onclick={() =>
-                              client.sendControl({ t: "host_kick", userId: member.userId, ban: false })}
+                              client.sendControl({ t: "host_kick", userId: member.userId })}
                           >
                             ×
                           </button>

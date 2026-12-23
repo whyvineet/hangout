@@ -92,7 +92,6 @@ export const HostRejectMessageSchema = v.strictObject({
 export const HostKickMessageSchema = v.strictObject({
   t: v.literal("host_kick"),
   userId: nonEmptyShortStr(64),
-  ban: v.optional(v.boolean()),
 });
 
 export const HostModeMessageSchema = v.strictObject({
@@ -191,7 +190,6 @@ export interface PendingKnockSummary {
   readonly userId: string;
   readonly nickname: string;
   readonly avatar: number;
-  readonly requestedAtMs: number;
 }
 
 export interface QueueItemView {
@@ -239,7 +237,6 @@ export interface RoomView {
   readonly mode: RoomMode;
   readonly gameMode: GameMode;
   readonly hostUserId: string;
-  readonly hostDisconnected: boolean;
   readonly members: readonly PlayerSummary[];
   readonly pendingKnocks: readonly PendingKnockSummary[];
   readonly youtube: YoutubeStateView;

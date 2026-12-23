@@ -33,6 +33,7 @@ export interface SlowUiState {
   inviteCode: string;
   userId: string;
   statusMessage: string;
+  notice: string;
   view: RoomView | null;
   publicChat: ChatEntry[];
   guessedChat: ChatEntry[];
@@ -43,12 +44,14 @@ export interface SlowUiState {
 
 const MAX_CHAT_HISTORY = 150;
 const MAX_ACTIVE_STICKERS = 12;
+const NOTICE_TTL_MS = 5000;
 
 export class HangoutClient {
   private ws: WebSocket | null = null;
   private canvasEngine: CanvasEngine | null = null;
   private ytController: YouTubeController | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private noticeTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private nickname = "";
   private avatar = 0;
@@ -66,6 +69,7 @@ export class HangoutClient {
     inviteCode: "",
     userId: "",
     statusMessage: "",
+    notice: "",
     view: null,
     publicChat: [],
     guessedChat: [],
@@ -295,6 +299,7 @@ export class HangoutClient {
       case "admitted":
       case "resume_ok":
         this.wasAdmitted = true;
+        this.clearNoticeTimer();
         this.canvasEngine?.setIdentity(msg.slot, msg.nextCounter);
         if (msg.t === "resume_ok") {
           this.canvasEngine?.beginResume(msg.mode, msg.toSeq);
@@ -306,6 +311,7 @@ export class HangoutClient {
           userId: msg.userId,
           view: msg.snapshot,
           statusMessage: "",
+          notice: "",
         });
         return;
       case "slot":
@@ -366,7 +372,7 @@ export class HangoutClient {
         this.patch({ phase: "KICKED", statusMessage: msg.reason });
         return;
       case "error_notice":
-        this.patch({ statusMessage: msg.message });
+        this.pushNotice(msg.message);
         return;
     }
   }
@@ -388,12 +394,32 @@ export class HangoutClient {
     this.stickerTimers.set(sticker.id, timer);
   }
 
+  private clearNoticeTimer(): void {
+    if (this.noticeTimer) {
+      clearTimeout(this.noticeTimer);
+      this.noticeTimer = null;
+    }
+  }
+
   pushNotice(text: string): void {
-    this.patch({ statusMessage: text });
+    this.clearNoticeTimer();
+    this.patch({ notice: text });
+    this.noticeTimer = setTimeout(() => {
+      this.noticeTimer = null;
+      this.patch({ notice: "" });
+    }, NOTICE_TTL_MS);
+  }
+
+  dismissNotice(): void {
+    this.clearNoticeTimer();
+    if (this.state.notice) {
+      this.patch({ notice: "" });
+    }
   }
 
   disconnect(): void {
     this.manualClose = true;
+    this.clearNoticeTimer();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -412,6 +438,7 @@ export class HangoutClient {
       guessedChat: [],
       stickers: [],
       statusMessage: "",
+      notice: "",
       enteredRoom: false,
     });
   }

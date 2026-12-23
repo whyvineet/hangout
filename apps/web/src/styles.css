@@ -317,6 +317,19 @@ ul {
   font-size: 13px;
   font-weight: 700;
 }
+.notice--dismissible {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.notice--dismissible .icon-btn {
+  color: var(--warn-ink);
+}
+.notice--dismissible .icon-btn:hover {
+  background: color-mix(in srgb, var(--warn-ink) 12%, transparent);
+  color: var(--ink);
+}
 
 .card {
   background: var(--surface);
@@ -1751,7 +1764,6 @@ input[type="range"] {
   }
   .canvas-wrap,
   .game-strip,
-  .scoreboard,
   .yt-stage,
   .yt-stage.is-expanded {
     width: 100%;
@@ -2673,30 +2685,7 @@ input[type="range"] {
   }
 }
 
-/* ---------- In-game scoreboard ---------- */
-.scoreboard {
-  width: var(--stage-canvas-w);
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-.team-score {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 14px;
-  border: 2.5px solid var(--ink);
-  border-radius: 999px;
-  font-family: var(--font-display);
-  font-weight: 800;
-  font-variant-numeric: tabular-nums;
-}
-.team-score--0 {
-  background: var(--mint);
-}
-.team-score--1 {
-  background: var(--pink);
-}
+/* ---------- In-game stage badges ---------- */
 .stage-pill {
   margin-left: 6px;
   padding: 1px 10px;

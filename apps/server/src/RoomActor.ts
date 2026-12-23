@@ -72,7 +72,6 @@ interface PendingRecord {
   readonly userId: string;
   nickname: string;
   readonly avatar: number;
-  readonly requestedAtMs: number;
   socket: RoomSocket;
 }
 
@@ -432,7 +431,6 @@ export class RoomActor {
       userId,
       nickname,
       avatar,
-      requestedAtMs: Date.now(),
       socket,
     });
     this.sendJson(socket, {
@@ -696,7 +694,7 @@ export class RoomActor {
         this.handleHostReject(member, msg.userId, msg.deny ?? false);
         return;
       case "host_kick":
-        this.handleHostKick(member, msg.userId, msg.ban ?? false);
+        this.handleHostKick(member, msg.userId);
         return;
       case "host_mode":
         this.handleHostMode(member, msg.mode);
@@ -1109,16 +1107,15 @@ export class RoomActor {
     this.sendRoomStateToHost();
   }
 
-  private handleHostKick(actor: MemberRecord, targetUserId: string, ban: boolean): void {
+  private handleHostKick(actor: MemberRecord, targetUserId: string): void {
     if (actor.userId !== this.hostUserId) return;
     if (targetUserId === this.hostUserId) return;
     const target = this.members.get(targetUserId);
     if (!target) return;
 
     this.withBoard(this.boardFor(target), () => this.closeOpenStrokeForUser(targetUserId));
-    if (ban) this.denySet.add(targetUserId);
 
-    // Purge queued tracks on kick/ban (CLAUDE.md 3D)
+    // Purge queued tracks on kick (CLAUDE.md 3D)
     this.ytQueue = this.ytQueue.filter((item) => item.addedByUserId !== targetUserId);
 
     const sock = target.socket;
@@ -1129,13 +1126,13 @@ export class RoomActor {
     if (sock) {
       this.sendJson(sock, {
         t: "kicked",
-        reason: ban ? "Banned by host." : "Kicked by host.",
-        banned: ban,
+        reason: "Kicked by host.",
+        banned: false,
       });
-      sock.close(4403, ban ? "Banned" : "Kicked");
+      sock.close(4403, "Kicked");
     }
 
-    this.broadcastSystemChat(`${target.nickname} was ${ban ? "banned" : "kicked"}.`);
+    this.broadcastSystemChat(`${target.nickname} was kicked.`);
 
     if (this.isArtist(targetUserId) && this.mode === "SCRIBBLE_DRAWING") {
       this.finalizeRound("drawer_left");
@@ -1423,13 +1420,9 @@ export class RoomActor {
     }
 
     sc.phaseTimer = this.setManagedTimeout(() => {
-      if (!this.scribble || this.mode !== "SCRIBBLE_DRAWING") return;
-      this.scribble.closing = true;
-      setImmediate(() => {
-        if (!this.destroyed && this.mode === "SCRIBBLE_DRAWING") {
-          this.finalizeRound("time_up");
-        }
-      });
+      if (this.mode === "SCRIBBLE_DRAWING") {
+        this.finalizeRound("time_up");
+      }
     }, drawMs);
 
     this.broadcastRoomState();
@@ -1574,9 +1567,7 @@ export class RoomActor {
       this.rejectValidFrame(userId, member.socket, frame, OpRejectCode.BAD_STATE);
       return true;
     }
-    const isDrawer = this.isArtist(userId);
-    const isHost = userId === this.hostUserId;
-    if (frame.type === FrameType.CLEAR_CANVAS ? !isDrawer && !isHost : !isDrawer) {
+    if (!this.isArtist(userId)) {
       this.rejectValidFrame(userId, member.socket, frame, OpRejectCode.NOT_PERMITTED);
       return true;
     }
@@ -1962,7 +1953,6 @@ export class RoomActor {
 
   viewFor(recipientUserId: string): RoomView {
     const isHost = recipientUserId === this.hostUserId;
-    const hostMember = this.members.get(this.hostUserId);
     const members: PlayerSummary[] = Array.from(this.members.values()).map((m) => ({
       userId: m.userId,
       nickname: m.nickname,
@@ -1980,7 +1970,6 @@ export class RoomActor {
           userId: p.userId,
           nickname: p.nickname,
           avatar: p.avatar,
-          requestedAtMs: p.requestedAtMs,
         }))
       : [];
 
@@ -1994,7 +1983,6 @@ export class RoomActor {
       mode: this.mode,
       gameMode: this.gameMode,
       hostUserId: this.hostUserId,
-      hostDisconnected: !(hostMember?.connected ?? false),
       members,
       pendingKnocks,
       youtube: {

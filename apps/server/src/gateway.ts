@@ -250,7 +250,7 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
       sendJsonResponse(
         res,
         201,
-        { roomId, inviteCode, userId: hostUserId, isHost: true },
+        { roomId, inviteCode, userId: hostUserId },
         `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/`,
       );
       return;
@@ -280,7 +280,6 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
           sendJsonResponse(res, 200, {
             roomId,
             userId: existingUser,
-            isHost: existingUser === room.getHostUserId(),
             admitted: room.isMember(existingUser),
             ...(existingUser === room.getHostUserId() ? { inviteCode: room.inviteCode } : {}),
           });
@@ -301,7 +300,7 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
       sendJsonResponse(
         res,
         200,
-        { roomId, userId, isHost: false, admitted: false },
+        { roomId, userId, admitted: false },
         `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Lax; Path=/`,
       );
       return;
