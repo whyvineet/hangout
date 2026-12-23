@@ -1,0 +1,239 @@
+/* ---------- Wordmark ---------- */
+.wordmark--bar {
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.wordmark--rainbow {
+  display: flex;
+  justify-content: center;
+  font-size: clamp(56px, 11vw, 104px);
+  letter-spacing: -0.04em;
+  font-weight: 800;
+  line-height: 1;
+}
+.wordmark--rainbow span {
+  --palette: #ff6fa5, #ff9f43, #ffd93d, #62e8c0, #6cc7ff, #a98bff, #ff6fa5;
+  display: inline-block;
+  color: var(--c);
+  -webkit-text-stroke: 7px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 0 6px 0 var(--ink);
+}
+.wordmark--rainbow span:nth-child(1) {
+  --c: #ff6fa5;
+  transform: rotate(-4deg);
+}
+.wordmark--rainbow span:nth-child(2) {
+  --c: #ff9f43;
+  transform: translateY(3px) rotate(2deg);
+}
+.wordmark--rainbow span:nth-child(3) {
+  --c: #ffd93d;
+  transform: rotate(-2deg);
+}
+.wordmark--rainbow span:nth-child(4) {
+  --c: #62e8c0;
+  transform: translateY(2px) rotate(3deg);
+}
+.wordmark--rainbow span:nth-child(5) {
+  --c: #6cc7ff;
+  transform: rotate(-3deg);
+}
+.wordmark--rainbow span:nth-child(6) {
+  --c: #a98bff;
+  transform: translateY(3px) rotate(2deg);
+}
+.wordmark--rainbow span:nth-child(7) {
+  --c: #ff6fa5;
+  transform: rotate(-2deg);
+}
+
+/* ---------- Home screen ---------- */
+.gate--lobby {
+  position: relative;
+  overflow: hidden;
+}
+.gate-inner--wide {
+  max-width: 760px;
+  align-items: stretch;
+  gap: 22px;
+}
+.gate-inner--center.card {
+  max-width: 380px;
+  padding: 28px;
+}
+.lobby-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 28px;
+  padding: 32px;
+  border-radius: 28px;
+  box-shadow: 0 8px 0 var(--ink);
+}
+.picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+.picker-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.picker-stage {
+  display: grid;
+  place-items: center;
+  width: 190px;
+  height: 190px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+}
+.lobby-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  justify-content: center;
+}
+.gate-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--muted);
+  font-weight: 700;
+}
+.gate-foot svg,
+.round-btn svg,
+.pill-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.corner-actions {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+  z-index: 2;
+  display: flex;
+  gap: 12px;
+}
+.round-btn,
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 52px;
+  border: 2.5px solid var(--ink);
+  background: var(--surface);
+  box-shadow: 0 4px 0 var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+}
+.round-btn {
+  width: 52px;
+  border-radius: 50%;
+}
+.pill-btn {
+  padding: 0 20px;
+  border-radius: 16px;
+}
+.round-btn--sm {
+  width: 36px;
+  height: 36px;
+  box-shadow: 0 3px 0 var(--ink);
+}
+.round-btn--sm svg {
+  width: 17px;
+  height: 17px;
+}
+.round-btn:active,
+.pill-btn:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--ink);
+}
+
+.doodle {
+  position: absolute;
+  width: 110px;
+  height: 110px;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 3.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+.doodle--star {
+  left: 7%;
+  top: 16%;
+  fill: var(--yellow);
+  transform: rotate(-12deg);
+}
+.doodle--plane {
+  right: 8%;
+  top: 14%;
+  fill: #fff;
+  transform: rotate(8deg);
+}
+.doodle--planet {
+  right: 6%;
+  bottom: 9%;
+  width: 130px;
+  height: 130px;
+  fill: var(--pink);
+}
+.doodle--pencil {
+  left: 5%;
+  bottom: 10%;
+  width: 130px;
+  height: 130px;
+  fill: var(--yellow);
+}
+
+.help-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  text-align: left;
+}
+.help-modes li {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 12px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.help-modes span {
+  color: var(--muted);
+  font-size: 14px;
+}
+.dialog--help {
+  max-width: 520px;
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}
+
+/* ---------- Avatars ---------- */
+.avatar-wrap {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 2px solid transparent;
+}
+.avatar-wrap.is-drawer {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}

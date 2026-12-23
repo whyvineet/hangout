@@ -1,0 +1,68 @@
+/* ---------- Narrow screens ---------- */
+@media (max-width: 960px) {
+  .app-layout {
+    height: auto;
+    min-height: 100dvh;
+  }
+  .workspace-grid,
+  .workspace-grid.no-left {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px;
+  }
+  .stage-col {
+    order: 1;
+    justify-content: flex-start;
+  }
+  .sidebar--left {
+    order: 2;
+  }
+  .sidebar--right {
+    order: 3;
+  }
+  .workspace-grid.is-lobby .sidebar--left {
+    order: 1;
+  }
+  .workspace-grid.is-lobby .stage-col {
+    order: 2;
+  }
+  .queue-panel {
+    order: -1;
+  }
+  .drawer-pane .people {
+    max-height: none;
+  }
+  .queue-list,
+  .lb-list {
+    max-height: 220px;
+  }
+  .canvas-wrap,
+  .game-strip,
+  .yt-stage,
+  .yt-stage.is-expanded {
+    width: 100%;
+  }
+  .chat-box {
+    min-height: 320px;
+    height: min(70dvh, 560px);
+  }
+  .topbar {
+    padding: 8px 12px;
+  }
+}
+@media (max-width: 520px) {
+  .field-row {
+    grid-template-columns: 1fr;
+  }
+  .game-word {
+    font-size: 18px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
