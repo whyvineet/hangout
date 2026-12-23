@@ -50,6 +50,7 @@
   let soundOn = $state(true);
   let showHelp = $state(false);
   let queueMinimized = $state(false);
+  let resultDismissed = $state(false);
   let scribbleRounds = $state(3);
   let scribbleDrawSeconds = $state(80);
   let nowTickMs = $state(Date.now());
@@ -351,6 +352,36 @@
     usesTeams && ui.view?.scribble ? ui.view.scribble.teamScores : null,
   );
   let isScribble = $derived(ui.view !== null && ui.view.mode !== "HANGOUT_FREE");
+  let inGame = $derived(isScribble && !inLobby);
+  let leaderboardMembers = $derived(
+    [...(ui.view?.members ?? [])].sort((a, b) => b.score - a.score),
+  );
+  let roundDeltaByUser = $derived(
+    new Map((ui.view?.scribble?.roundResults ?? []).map((r) => [r.userId, r.delta])),
+  );
+
+  type PodiumEntry = {
+    member: NonNullable<SlowUiState["view"]>["members"][number];
+    rank: 1 | 2 | 3;
+  };
+
+  let podiumEntries = $derived.by((): PodiumEntry[] => {
+    if (usesTeams || leaderboardMembers.length === 0) return [];
+    const best = leaderboardMembers[0]?.score ?? 0;
+    if (best <= 0) return [];
+    const top = leaderboardMembers.slice(0, 3);
+    const ranked: PodiumEntry[] = [];
+    for (let i = 0; i < top.length; i++) {
+      const member = top[i]!;
+      const prev = ranked[i - 1];
+      const rank = (prev && prev.member.score === member.score ? prev.rank : i + 1) as 1 | 2 | 3;
+      ranked.push({ member, rank });
+    }
+    // Classic podium order: 2nd (left), 1st (center), 3rd (right)
+    if (ranked.length === 3) return [ranked[1]!, ranked[0]!, ranked[2]!];
+    if (ranked.length === 2) return [ranked[1]!, ranked[0]!];
+    return ranked;
+  });
   // The YouTube player is a hangout-zone feature: it is mounted only here and torn down in games.
   let inHangout = $derived(ui.view?.mode === "HANGOUT_FREE");
   let canUseGuessedChat = $derived(
@@ -485,6 +516,19 @@
   let prevSolved = false;
   let prevMode = "";
   let prevLeft = 0;
+  let wasInGame = false;
+  $effect(() => {
+    if (inGame) {
+      wasInGame = true;
+      resultDismissed = false;
+    } else if (wasInGame && inLobby) {
+      wasInGame = false;
+      resultDismissed = false;
+    } else if (!isScribble) {
+      wasInGame = false;
+      resultDismissed = false;
+    }
+  });
   $effect(() => {
     const solved = me?.solved ?? false;
     if (solved && !prevSolved) sfx("correct");
@@ -769,9 +813,9 @@
   <main
     class="workspace-grid"
     class:is-lobby={inLobby}
-    class:no-left={(!inHangout && !inLobby) || (inHangout && queueMinimized)}
+    class:no-left={!ui.view || (inHangout && queueMinimized)}
   >
-    {#if (inHangout && !queueMinimized) || inLobby}
+    {#if (inHangout && !queueMinimized) || inLobby || inGame}
       <aside class="sidebar sidebar--left">
         {#if inHangout}
           <section class="panel queue-panel">
@@ -882,6 +926,85 @@
                 {/if}
               </div>
             {/if}
+          </section>
+        {:else if inGame && ui.view}
+          <section class="panel leaderboard-panel" aria-label="Leaderboard">
+            <div class="panel-head">
+              <h2 class="panel-title">
+                Leaderboard <span class="count">{memberCount}</span>
+              </h2>
+              {#if ui.view.scribble && ui.view.scribble.round > 0}
+                <span class="tag">
+                  R{ui.view.scribble.round}/{ui.view.scribble.maxRounds}
+                </span>
+              {/if}
+            </div>
+
+            {#if scoreboardTeams}
+              {@const [mintScore, pinkScore] = scoreboardTeams}
+              <div class="lb-teams" aria-label="Team standings">
+                <div class="lb-team lb-team--0" class:is-leading={mintScore > pinkScore}>
+                  <span class="lb-team-name">
+                    <span class="team-dot" aria-hidden="true"></span>
+                    Mint
+                  </span>
+                  <span class="lb-team-score mono">{mintScore}</span>
+                </div>
+                <div class="lb-team lb-team--1" class:is-leading={pinkScore > mintScore}>
+                  <span class="lb-team-name">
+                    <span class="team-dot" aria-hidden="true"></span>
+                    Pink
+                  </span>
+                  <span class="lb-team-score mono">{pinkScore}</span>
+                </div>
+              </div>
+            {/if}
+
+            <ul class="lb-list">
+              {#each leaderboardMembers as m, i (m.userId)}
+                {@const isLeader = m.score > 0 && m.score === leaderboardMembers[0]?.score}
+                {@const delta = roundDeltaByUser.get(m.userId) ?? 0}
+                <li
+                  class="lb-row"
+                  class:is-me={m.userId === ui.userId}
+                  class:is-drawer={m.isDrawer}
+                  class:is-solved={m.solved}
+                  class:is-offline={!m.connected}
+                >
+                  <span class="lb-rank mono" class:is-leader={isLeader}>{i + 1}</span>
+                  <span class="avatar-wrap lb-avatar" class:is-drawer={m.isDrawer}>
+                    <Avatar index={m.avatar} size={26} />
+                  </span>
+                  <div class="lb-info grow">
+                    <div class="lb-name-row">
+                      <span class="lb-name truncate">{m.nickname}</span>
+                      {#if m.userId === ui.userId}
+                        <span class="tag tag--accent">you</span>
+                      {/if}
+                    </div>
+                    <div class="lb-badges">
+                      {#if usesTeams}
+                        <span class="tag tag--team{m.team}">{TEAM_LABELS[m.team]}</span>
+                      {/if}
+                      {#if m.isDrawer}
+                        <span class="tag tag--accent">drawing</span>
+                      {:else if m.solved}
+                        <span class="tag tag--ok">guessed</span>
+                      {/if}
+                      {#if !m.connected}
+                        <span class="tag">offline</span>
+                      {/if}
+                    </div>
+                  </div>
+                  <div class="lb-points">
+                    <span class="lb-score mono">{m.score}</span>
+                    {#if ui.view.mode === "SCRIBBLE_ROUND_END" && delta > 0}
+                      <span class="lb-delta mono">+{delta}</span>
+                    {/if}
+                  </div>
+                </li>
+              {/each}
+            </ul>
           </section>
         {/if}
       </aside>
@@ -1051,11 +1174,78 @@
         <section class="game-setup" aria-label="Game setup">
           {@render stickerLayer()}
 
-          {#if ui.view.scribble?.result}
-            <div class="result-banner">
-              <strong>Game over</strong>
-              <span>{ui.view.scribble.result}</span>
-            </div>
+          {#if ui.view.scribble?.result && !resultDismissed}
+            <section class="podium-card" aria-label="Game results">
+              <div class="podium-head">
+                <span class="podium-badge">Game over</span>
+                <button
+                  type="button"
+                  class="icon-btn podium-close"
+                  title="Dismiss"
+                  aria-label="Dismiss results"
+                  onclick={() => (resultDismissed = true)}
+                >
+                  ×
+                </button>
+              </div>
+
+              <p class="podium-headline">{ui.view.scribble.result}</p>
+
+              {#if usesTeams && ui.view.scribble}
+                {@const [mintScore, pinkScore] = ui.view.scribble.teamScores}
+                {#if mintScore > 0 || pinkScore > 0}
+                  <div class="podium-stage podium-stage--teams">
+                    {#each [0, 1] as t (t)}
+                      {@const teamScore = t === 0 ? mintScore : pinkScore}
+                      {@const otherScore = t === 0 ? pinkScore : mintScore}
+                      {@const isWin = teamScore > otherScore}
+                      {@const isTie = teamScore === otherScore}
+                      {@const rank = isWin || isTie ? 1 : 2}
+                      {@const roster = t === 0 ? mintMembers : pinkMembers}
+                      <div class="podium-col" class:is-winner={isWin || isTie}>
+                        {#if isWin || isTie}
+                          <svg class="podium-crown" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M3 18h18l-1.5-10-4.5 4-3-6-3 6-4.5-4z" />
+                          </svg>
+                        {/if}
+                        <div class="podium-team-avatars">
+                          {#each roster.slice(0, 4) as m (m.userId)}
+                            <span class="podium-mini-avatar">
+                              <Avatar index={m.avatar} size={32} />
+                            </span>
+                          {/each}
+                        </div>
+                        <span class="podium-name">Team {TEAM_LABELS[t]}</span>
+                        <span class="podium-pts mono">{teamScore} pts</span>
+                        <div class="podium-step podium-step--team{t} podium-step--r{rank}">
+                          <span class="podium-rank">{isTie ? "=" : rank}</span>
+                        </div>
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
+              {:else if podiumEntries.length > 0}
+                <div class="podium-stage">
+                  {#each podiumEntries as entry (entry.member.userId)}
+                    <div class="podium-col" class:is-winner={entry.rank === 1}>
+                      {#if entry.rank === 1}
+                        <svg class="podium-crown" viewBox="0 0 24 24" aria-hidden="true">
+                          <path d="M3 18h18l-1.5-10-4.5 4-3-6-3 6-4.5-4z" />
+                        </svg>
+                      {/if}
+                      <div class="podium-avatar" class:is-winner={entry.rank === 1}>
+                        <Avatar index={entry.member.avatar} size={entry.rank === 1 ? 54 : 42} />
+                      </div>
+                      <span class="podium-name truncate">{entry.member.nickname}</span>
+                      <span class="podium-pts mono">{entry.member.score} pts</span>
+                      <div class="podium-step podium-step--r{entry.rank}">
+                        <span class="podium-rank">{entry.rank}</span>
+                      </div>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+            </section>
           {/if}
 
           <header class="setup-hero">
@@ -1429,7 +1619,6 @@
                           {#if member.solved}<span class="tag tag--ok">guessed</span>{/if}
                           {#if !member.connected}<span class="tag">offline</span>{/if}
                         </span>
-                        {#if isScribble}<span class="score mono">{member.score}</span>{/if}
                         {#if isHost && member.userId !== ui.userId}
                           <button
                             class="icon-btn kick"

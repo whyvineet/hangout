@@ -1175,10 +1175,6 @@ input[type="range"] {
   background: var(--pink);
   color: var(--ink);
 }
-.score {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
 .kick {
   opacity: 0;
 }
@@ -1749,7 +1745,8 @@ input[type="range"] {
   .drawer-pane .people {
     max-height: none;
   }
-  .queue-list {
+  .queue-list,
+  .lb-list {
     max-height: 220px;
   }
   .canvas-wrap,
@@ -2025,6 +2022,142 @@ input[type="range"] {
   background: var(--accent-soft);
 }
 
+/* ---------- Left sidebar: Game leaderboard ---------- */
+.leaderboard-panel {
+  flex: 1 1 0;
+  min-height: 0;
+}
+.lb-teams {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.lb-team {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-display);
+  font-weight: 800;
+}
+.lb-team--0 {
+  background: color-mix(in srgb, var(--mint) 35%, #fff);
+}
+.lb-team--0 .team-dot {
+  background: var(--mint);
+}
+.lb-team--1 {
+  background: color-mix(in srgb, var(--pink) 28%, #fff);
+}
+.lb-team--1 .team-dot {
+  background: var(--pink);
+}
+.lb-team.is-leading {
+  box-shadow: 0 3px 0 var(--ink);
+}
+.lb-team-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.lb-team-score {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.lb-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lb-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 2px solid var(--ink);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.lb-row.is-me {
+  background: var(--accent-soft);
+}
+.lb-row.is-drawer {
+  border-color: var(--accent);
+}
+.lb-row.is-offline {
+  opacity: 0.5;
+}
+.lb-rank {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--ink);
+  border-radius: 7px;
+  background: var(--surface-2);
+  font-size: 11px;
+  font-weight: 800;
+}
+.lb-rank.is-leader {
+  background: var(--yellow);
+}
+.lb-avatar {
+  width: 30px;
+  height: 30px;
+}
+.lb-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.lb-name-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.lb-name {
+  font-weight: 800;
+  font-size: 13px;
+  line-height: 1.25;
+}
+.lb-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.lb-badges:empty {
+  display: none;
+}
+.lb-points {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.15;
+}
+.lb-score {
+  font-weight: 800;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.lb-delta {
+  color: var(--ok);
+  font-size: 11px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- Left sidebar: Game format & rules ---------- */
 .format-panel {
   flex: 1 1 0;
@@ -2160,17 +2293,162 @@ input[type="range"] {
   box-shadow: var(--shadow);
   container-type: inline-size;
 }
-.result-banner {
+.podium-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 16px 0;
+  border: 2.5px solid var(--ink);
+  border-radius: var(--radius-sm);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--yellow) 22%, #fff), var(--surface));
+  overflow: hidden;
+  animation: podium-in 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes podium-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.podium-head {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 24px 1fr 24px;
+  align-items: center;
+}
+.podium-badge {
+  grid-column: 2;
+  justify-self: center;
+  padding: 2px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--yellow);
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.podium-close {
+  grid-column: 3;
+}
+.podium-headline {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 800;
+  text-align: center;
+}
+.podium-card:not(:has(.podium-stage)) {
+  padding-bottom: 16px;
+}
+.podium-stage {
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+.podium-col {
+  flex: 1;
+  min-width: 0;
+  max-width: 168px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.podium-stage--teams .podium-col {
+  max-width: 220px;
+}
+.podium-crown {
+  width: 26px;
+  height: 26px;
+  fill: var(--yellow);
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  margin-bottom: -2px;
+}
+.podium-avatar {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  border: 2.5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 3px 0 var(--ink);
+}
+.podium-avatar.is-winner {
+  background: var(--yellow);
+}
+.podium-team-avatars {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  border: 2.5px solid var(--ink);
-  border-radius: var(--radius-sm);
-  background: var(--yellow);
+}
+.podium-mini-avatar {
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  border: 2px solid var(--ink);
+  border-radius: 50%;
+  background: var(--surface);
+}
+.podium-mini-avatar + .podium-mini-avatar {
+  margin-left: -8px;
+}
+.podium-name {
+  max-width: 100%;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 800;
   text-align: center;
+}
+.podium-pts {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+.podium-step {
+  width: 100%;
+  margin-top: 4px;
+  display: grid;
+  place-items: center;
+  border: 2.5px solid var(--ink);
+  border-bottom: 0;
+  border-radius: 14px 14px 0 0;
+  background: var(--accent-soft);
+}
+.podium-step--r1 {
+  height: 82px;
+  background: var(--yellow);
+}
+.podium-step--r2 {
+  height: 56px;
+  background: var(--accent-soft);
+}
+.podium-step--r3 {
+  height: 38px;
+  background: #ffd4b2;
+}
+.podium-step--team0 {
+  background: var(--mint);
+}
+.podium-step--team1 {
+  background: var(--pink);
+}
+.podium-rank {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 800;
+  line-height: 1;
 }
 .setup-hero {
   display: flex;
