@@ -32,7 +32,7 @@
     { id: "party", emoji: "🎉" },
   ] as const;
 
-  let nicknameInput = $state("Player");
+  let nicknameInput = $state("");
   let joinRoomInput = $state("");
   let joinInviteInput = $state("");
   let chatInput = $state("");
@@ -166,6 +166,47 @@
 
   function sfx(kind: Parameters<typeof playSfx>[0]): void {
     if (soundOn) playSfx(kind);
+  }
+
+  // One listener covers every button, including ones added later.
+  function onWindowClick(ev: MouseEvent): void {
+    // composedPath() still holds the button if the click already swapped out its icon.
+    if (!ev.composedPath().some((el) => el instanceof HTMLButtonElement)) return;
+    // Pressing Enter in a text field "clicks" the submit button; that shouldn't make a sound.
+    if (ev.detail === 0 && document.activeElement instanceof HTMLInputElement) return;
+    sfx("click");
+  }
+
+  function onWindowKeydown(ev: KeyboardEvent): void {
+    if (ev.key === "Escape") showHelp = false;
+  }
+
+  // Destructive buttons need a second tap within 3 seconds.
+  let armed = $state("");
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function confirmTap(ev: MouseEvent, key: string, action: () => void): void {
+    if (ev.detail > 1) return; // a double-click must not confirm itself
+    clearTimeout(armTimer);
+    if (armed === key) {
+      armed = "";
+      action();
+      return;
+    }
+    armed = key;
+    armTimer = setTimeout(() => (armed = ""), 3000);
+  }
+
+  // Answering the last join request returns the host to the chat.
+  function closeDrawerIfDone(): void {
+    if (pendingCount <= 1) chatPanelOpen = false;
+  }
+
+  function createOrJoin(ev: SubmitEvent): void {
+    ev.preventDefault();
+    rememberProfile();
+    if (lobbyTab === "home") client.createRoom(nicknameInput, avatarIndex);
+    else client.joinRoom(joinRoomInput, joinInviteInput, nicknameInput, avatarIndex);
   }
 
   function selectTool(tool: DrawingTool): void {
@@ -507,6 +548,11 @@
     }
   });
 
+  // Guesses matter more than the people list once a game is running.
+  $effect(() => {
+    if (inGame) chatPanelOpen = false;
+  });
+
   $effect(() => {
     if (!canSeek && ytScrubbing) ytScrubbing = false;
   });
@@ -539,6 +585,8 @@
     prevLeft = left;
   });
 </script>
+
+<svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
 
 {#snippet rosterMember(m: NonNullable<SlowUiState["view"]>["members"][number])}
   <Avatar index={m.avatar} size={30} />
@@ -635,23 +683,21 @@
           <button class="btn btn-yellow btn-sm" onclick={randomizeAvatar}>Randomize</button>
         </div>
 
-        <div class="lobby-form">
+        <form class="lobby-form" onsubmit={createOrJoin}>
           <div class="field">
             <label for="nick">Your nickname</label>
-            <input id="nick" class="input" maxlength="24" bind:value={nicknameInput} />
+            <input
+              id="nick"
+              class="input"
+              maxlength="24"
+              placeholder="Pick a nickname"
+              bind:value={nicknameInput}
+            />
           </div>
 
           {#if lobbyTab === "home"}
-            <button
-              class="btn btn-primary btn-lg"
-              onclick={() => {
-                rememberProfile();
-                client.createRoom(nicknameInput, avatarIndex);
-              }}
-            >
-              Create room
-            </button>
-            <button class="btn btn-mint btn-lg" onclick={() => (lobbyTab = "join")}>
+            <button type="submit" class="btn btn-primary btn-lg">Create room</button>
+            <button type="button" class="btn btn-mint btn-lg" onclick={() => (lobbyTab = "join")}>
               Join room
             </button>
           {:else}
@@ -666,18 +712,17 @@
               </div>
             </div>
             <button
+              type="submit"
               class="btn btn-mint btn-lg"
               disabled={!joinRoomInput.trim() || !joinInviteInput.trim()}
-              onclick={() => {
-                rememberProfile();
-                client.joinRoom(joinRoomInput, joinInviteInput, nicknameInput, avatarIndex);
-              }}
             >
               Ask to join
             </button>
-            <button class="btn btn-ghost" onclick={() => (lobbyTab = "home")}>Back</button>
+            <button type="button" class="btn btn-ghost" onclick={() => (lobbyTab = "home")}>
+              Back
+            </button>
           {/if}
-        </div>
+        </form>
       </div>
 
       <p class="gate-foot">
@@ -759,14 +804,19 @@
           <button
             class:is-active={!isScribble}
             aria-pressed={!isScribble}
-            onclick={() => client.sendControl({ t: "host_mode", mode: "HANGOUT_FREE" })}
-            >Hangout</button
+            onclick={(e) => {
+              const go = () => client.sendControl({ t: "host_mode", mode: "HANGOUT_FREE" });
+              if (inGame) confirmTap(e, "end-game", go);
+              else if (isScribble) go();
+            }}>{armed === "end-game" ? "End game?" : "Hangout"}</button
           >
           <button
             class:is-active={isScribble}
             aria-pressed={isScribble}
-            onclick={() => client.sendControl({ t: "host_mode", mode: "SCRIBBLE" })}
-            >Game</button
+            onclick={() => {
+              // Re-sending the current mode would reset the running game.
+              if (!isScribble) client.sendControl({ t: "host_mode", mode: "SCRIBBLE" });
+            }}>Game</button
           >
         </div>
         {#if ui.view?.mode === "SCRIBBLE_DRAWING" || ui.view?.mode === "SCRIBBLE_CHOOSING"}
@@ -784,7 +834,13 @@
           ><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.4-1 .9-1 1.7M12 17h.01" /></svg
         >
       </button>
-      <button class="btn btn-sm" onclick={() => client.disconnect()}>Leave</button>
+      <button
+        class="btn btn-sm"
+        class:btn-yellow={armed === "leave"}
+        onclick={(e) => confirmTap(e, "leave", () => client.disconnect())}
+      >
+        {armed === "leave" ? "Leave?" : "Leave"}
+      </button>
     </div>
   </header>
 
@@ -813,6 +869,7 @@
   <main
     class="workspace-grid"
     class:is-lobby={inLobby}
+    class:is-playing={inGame}
     class:no-left={!ui.view || (inHangout && queueMinimized)}
   >
     {#if (inHangout && !queueMinimized) || inLobby || inGame}
@@ -1313,6 +1370,7 @@
               </span>
               <button
                 class="btn btn-primary btn-lg setup-start"
+                disabled={!teamsReady}
                 onclick={() =>
                   client.sendControl({
                     t: "host_scribble_start",
@@ -1374,7 +1432,7 @@
         {/if}
       </div>
 
-      {#if !inHangout && !inLobby}
+      {#if inGame && isArtist}
         <div class="toolbar" class:is-disabled={!canDraw} role="toolbar" aria-label="Drawing tools">
           <div class="tool-group">
             <button
@@ -1462,9 +1520,9 @@
               <button
                 class="tool tool--text"
                 title="Clear the canvas"
-                onclick={() => canvasEngine?.clearCanvas()}
+                onclick={(e) => confirmTap(e, "clear", () => canvasEngine?.clearCanvas())}
               >
-                Clear
+                {armed === "clear" ? "Clear all?" : "Clear"}
               </button>
             {/if}
           </div>
@@ -1607,12 +1665,15 @@
                         {#if isHost && member.userId !== ui.userId}
                           <button
                             class="icon-btn kick"
+                            class:is-armed={armed === `kick-${member.userId}`}
                             title="Remove {member.nickname}"
                             aria-label="Remove {member.nickname}"
-                            onclick={() =>
-                              client.sendControl({ t: "host_kick", userId: member.userId })}
+                            onclick={(e) =>
+                              confirmTap(e, `kick-${member.userId}`, () =>
+                                client.sendControl({ t: "host_kick", userId: member.userId }),
+                              )}
                           >
-                            ×
+                            {armed === `kick-${member.userId}` ? "Remove?" : "×"}
                           </button>
                         {/if}
                       </li>
@@ -1633,30 +1694,36 @@
                             <div class="knock-actions">
                               <button
                                 class="btn btn-primary btn-sm"
-                                onclick={() =>
-                                  client.sendControl({ t: "host_approve", userId: knock.userId })}
+                                onclick={() => {
+                                  closeDrawerIfDone();
+                                  client.sendControl({ t: "host_approve", userId: knock.userId });
+                                  }}
                               >
                                 Let in
                               </button>
                               <button
                                 class="btn btn-sm"
-                                onclick={() =>
+                                onclick={() => {
+                                  closeDrawerIfDone();
                                   client.sendControl({
                                     t: "host_reject",
                                     userId: knock.userId,
                                     deny: false,
-                                  })}
+                                  });
+                                  }}
                               >
                                 Decline
                               </button>
                               <button
                                 class="btn btn-ghost btn-sm text-danger"
-                                onclick={() =>
+                                onclick={() => {
+                                  closeDrawerIfDone();
                                   client.sendControl({
                                     t: "host_reject",
                                     userId: knock.userId,
                                     deny: true,
-                                  })}
+                                  });
+                                  }}
                               >
                                 Block
                               </button>

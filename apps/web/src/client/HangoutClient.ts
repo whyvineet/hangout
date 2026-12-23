@@ -101,17 +101,34 @@ export class HangoutClient {
     this.onStateChange(this.state);
   }
 
+  /** Returns null if the server is unreachable or the user cancelled while waiting. */
+  private async post(url: string, body: unknown): Promise<Response | null> {
+    try {
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return this.manualClose ? null : resp;
+    } catch {
+      if (!this.manualClose) {
+        this.patch({
+          phase: "ERROR",
+          statusMessage: "Couldn't reach the server. Check your connection and try again.",
+        });
+      }
+      return null;
+    }
+  }
+
   async createRoom(nickname: string, avatar: number): Promise<void> {
     this.manualClose = false;
     this.avatar = avatar;
     this.nickname = nickname.trim() || "Host";
     this.patch({ phase: "CONNECTING", statusMessage: "Creating room..." });
 
-    const resp = await fetch("/api/rooms", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ nickname: this.nickname, avatar }),
-    });
+    const resp = await this.post("/api/rooms", { nickname: this.nickname, avatar });
+    if (!resp) return;
     if (!resp.ok) {
       this.patch({ phase: "ERROR", statusMessage: "Failed to create room." });
       return;
@@ -152,11 +169,10 @@ export class HangoutClient {
       statusMessage: "Joining room session...",
     });
 
-    const resp = await fetch(`/api/rooms/${encodeURIComponent(this.roomId)}/session`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ inviteCode: this.inviteCode }),
+    const resp = await this.post(`/api/rooms/${encodeURIComponent(this.roomId)}/session`, {
+      inviteCode: this.inviteCode,
     });
+    if (!resp) return;
     if (!resp.ok) {
       const err = (await resp.json().catch(() => ({}))) as { error?: string };
       this.patch({

@@ -1,4 +1,4 @@
-export type SfxKind = "correct" | "turn" | "end" | "tick";
+export type SfxKind = "correct" | "turn" | "end" | "tick" | "click";
 
 let ctx: AudioContext | null = null;
 
@@ -12,7 +12,7 @@ function audio(): AudioContext | null {
   }
 }
 
-function beep(c: AudioContext, freq: number, start: number, dur: number, gain = 0.12): void {
+function beep(c: AudioContext, freq: number, start: number, dur: number, gain: number): void {
   const osc = c.createOscillator();
   const g = c.createGain();
   osc.type = "triangle";
@@ -40,10 +40,13 @@ const NOTES: Record<SfxKind, readonly (readonly [number, number, number])[]> = {
     [392, 0.14, 0.22],
   ],
   tick: [[880, 0, 0.05]],
+  click: [[620, 0, 0.035]],
 };
 
 export function playSfx(kind: SfxKind): void {
   const c = audio();
   if (!c) return;
-  for (const [freq, start, dur] of NOTES[kind]) beep(c, freq, start, dur);
+  // Clicks happen constantly, so they sit well below the game cues.
+  const gain = kind === "click" ? 0.06 : 0.12;
+  for (const [freq, start, dur] of NOTES[kind]) beep(c, freq, start, dur, gain);
 }
