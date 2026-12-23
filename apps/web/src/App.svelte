@@ -22,14 +22,14 @@
   ];
 
   const STICKERS = [
-    { id: "wave", emoji: "👋" },
-    { id: "fire", emoji: "🔥" },
-    { id: "laugh", emoji: "😂" },
-    { id: "clap", emoji: "👏" },
-    { id: "heart", emoji: "❤️" },
-    { id: "star", emoji: "⭐" },
-    { id: "mindblown", emoji: "🤯" },
-    { id: "music", emoji: "🎵" },
+    { id: "hearthands", emoji: "🫶🏻" },
+    { id: "eyeroll", emoji: "🙄" },
+    { id: "smirk", emoji: "😏" },
+    { id: "sick", emoji: "🤢" },
+    { id: "pumpkin", emoji: "🎃" },
+    { id: "otter", emoji: "🦦" },
+    { id: "frog", emoji: "🐸" },
+    { id: "party", emoji: "🎉" },
   ] as const;
 
   let nicknameInput = $state("Player");
