@@ -45,6 +45,23 @@
     min-height: 320px;
     height: min(70dvh, 560px);
   }
+  /* Stacked panels keep their own height; the desktop flex sizing collapses them here. */
+  .sidebar .queue-panel,
+  .sidebar .leaderboard-panel,
+  .sidebar .chat-box {
+    flex: none;
+  }
+  /* While playing, chat sits right under the board so guessers don't have to scroll. */
+  .workspace-grid.is-playing .sidebar--right {
+    order: 2;
+  }
+  .workspace-grid.is-playing .sidebar--left {
+    order: 3;
+  }
+  .workspace-grid.is-playing .chat-box {
+    min-height: 280px;
+    height: min(46dvh, 420px);
+  }
   .topbar {
     padding: 8px 12px;
   }
@@ -55,6 +72,57 @@
   }
   .game-word {
     font-size: 18px;
+  }
+  .wordmark--bar {
+    display: none;
+  }
+  /* Fit all three word choices inside the small canvas. */
+  .overlay-banner .dialog {
+    padding: 10px;
+    gap: 6px;
+  }
+  .overlay-banner .dialog-title {
+    font-size: 17px;
+  }
+  .overlay-banner .choices {
+    gap: 8px;
+  }
+  .overlay-banner .choices .btn {
+    height: 38px;
+    font-size: 15px;
+  }
+}
+
+/* The round results can be taller than the board; let them scroll. */
+.overlay-banner .dialog {
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.icon-btn.kick.is-armed {
+  width: auto;
+  padding: 0 8px;
+  opacity: 1;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--danger);
+}
+
+@media (pointer: coarse) {
+  .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .tool {
+    width: 42px;
+    height: 42px;
+  }
+  .tool--text {
+    width: auto;
+  }
+  .swatch {
+    width: 30px;
+    height: 30px;
   }
 }
 

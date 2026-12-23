@@ -593,7 +593,7 @@
 }
 .solo-roster {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 10px;
   min-height: 140px;
   align-content: start;
