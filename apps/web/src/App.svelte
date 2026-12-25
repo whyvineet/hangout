@@ -4,6 +4,7 @@
   import Avatar from "./Avatar.svelte";
   import { MODES, TEAM_LABELS } from "./modes.js";
   import { playSfx } from "./sfx.js";
+  import { STICKERS, stickerIcon } from "./stickers.js";
   import { HangoutClient, type ChatEntry, type SlowUiState } from "./client/HangoutClient.js";
   import { CanvasEngine, type DrawingTool, type RgbColor } from "./engine/CanvasEngine.js";
   import { YouTubeController } from "./engine/YouTubeController.js";
@@ -20,17 +21,6 @@
     { name: "Brown", rgb: { r: 146, g: 64, b: 14 }, hex: "#92400e" },
     { name: "White", rgb: { r: 255, g: 255, b: 255 }, hex: "#ffffff" },
   ];
-
-  const STICKERS = [
-    { id: "hearthands", emoji: "🫶🏻" },
-    { id: "eyeroll", emoji: "🙄" },
-    { id: "smirk", emoji: "😏" },
-    { id: "sick", emoji: "🤢" },
-    { id: "pumpkin", emoji: "🎃" },
-    { id: "otter", emoji: "🦦" },
-    { id: "frog", emoji: "🐸" },
-    { id: "party", emoji: "🎉" },
-  ] as const;
 
   let nicknameInput = $state("");
   let joinRoomInput = $state("");
@@ -313,10 +303,6 @@
     const x = Math.round(120 + Math.random() * (CANVAS_WIDTH - 240));
     const y = Math.round(120 + Math.random() * (CANVAS_HEIGHT - 240));
     client.sendControl({ t: "sticker", stickerId, x, y });
-  }
-
-  function stickerEmoji(id: string): string {
-    return STICKERS.find((s) => s.id === id)?.emoji ?? "✨";
   }
 
   // ---- Chat presentation (grouped message thread) ----
@@ -608,7 +594,13 @@
         style="left: {(sticker.x / CANVAS_WIDTH) * 100}%; top: {(sticker.y / CANVAS_HEIGHT) *
           100}%;"
       >
-        <span class="sticker-emoji">{stickerEmoji(sticker.stickerId)}</span>
+        <img
+          class="sticker-emoji"
+          src={stickerIcon(sticker.stickerId)}
+          alt=""
+          aria-hidden="true"
+          draggable="false"
+        />
         <span class="sticker-author">{sticker.nickname}</span>
       </div>
     {/each}
@@ -1813,8 +1805,16 @@
                   type="button"
                   class="chat-sticker"
                   aria-label="Send {st.id} sticker"
-                  onclick={() => popSticker(st.id)}>{st.emoji}</button
+                  onclick={() => popSticker(st.id)}
                 >
+                  <img
+                    class="chat-sticker-icon"
+                    src={st.icon}
+                    alt=""
+                    aria-hidden="true"
+                    draggable="false"
+                  />
+                </button>
               {/each}
             </div>
           {/if}

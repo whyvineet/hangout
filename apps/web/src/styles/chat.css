@@ -426,13 +426,21 @@
 .chat-sticker {
   width: 34px;
   height: 34px;
+  padding: 0;
   display: grid;
   place-items: center;
   border: 0;
   border-radius: 50%;
   background: transparent;
-  font-size: 20px;
   transition: transform 0.1s;
+}
+.chat-sticker-icon {
+  width: 22px;
+  height: 22px;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
 }
 .chat-sticker:hover {
   background: var(--accent-soft);

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@hangout/protocol": "*",
+    "@twemoji/svg": "^15.0.0",
     "svelte": "^5.0.0"
   },
   "devDependencies": {
