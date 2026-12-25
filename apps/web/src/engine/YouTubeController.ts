@@ -146,7 +146,7 @@ export class YouTubeController {
       return;
     }
 
-    // A changed clock anchor on the same video means the host seeked (or resumed). Snap to it now
+    // A changed clock anchor on the same video means someone seeked (or resumed). Snap to it now
     // instead of waiting for the drift correction and its seek cooldown.
     const jumped =
       prev !== null &&

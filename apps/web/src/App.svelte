@@ -358,7 +358,11 @@
   }
 
   let isHost = $derived(ui.view?.hostUserId === ui.userId);
-  let canSeek = $derived(isHost && Boolean(ui.view?.youtube.videoId) && ytDur > 0);
+  let ytPlaying = $derived(Boolean(ui.view?.youtube.videoId && ui.view?.youtube.isPlaying));
+  let ytHasWork = $derived(
+    Boolean(ui.view?.youtube.videoId) || (ui.view?.youtube.queue.length ?? 0) > 0,
+  );
+  let canSeek = $derived(Boolean(ui.view?.youtube.videoId) && ytDur > 0);
   let me = $derived(ui.view?.members.find((m) => m.userId === ui.userId) ?? null);
   let isArtist = $derived(ui.view?.scribble?.artistUserIds.includes(ui.userId) ?? false);
   let canDraw = $derived(ui.view?.mode === "SCRIBBLE_DRAWING" && isArtist);
@@ -1156,38 +1160,33 @@
           </div>
 
           <div class="yt-bar">
-            {#if isHost}
-              {@const playing = Boolean(ui.view?.youtube.videoId && ui.view?.youtube.isPlaying)}
-              {@const hasWork =
-                Boolean(ui.view?.youtube.videoId) || (ui.view?.youtube.queue.length ?? 0) > 0}
-              <button
-                class="tool"
-                title={playing ? "Pause" : "Play"}
-                aria-label={playing ? "Pause" : "Play"}
-                disabled={!hasWork}
-                onclick={() =>
-                  client.sendControl({ t: "yt_control", action: playing ? "pause" : "play" })}
+            <button
+              class="tool"
+              title={ytPlaying ? "Pause" : "Play"}
+              aria-label={ytPlaying ? "Pause" : "Play"}
+              disabled={!ytHasWork}
+              onclick={() =>
+                client.sendControl({ t: "yt_control", action: ytPlaying ? "pause" : "play" })}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                {#if ytPlaying}
+                  <path d="M8 5v14M16 5v14" />
+                {:else}
+                  <path d="M7 5l12 7-12 7z" />
+                {/if}
+              </svg>
+            </button>
+            <button
+              class="tool"
+              title="Next video"
+              aria-label="Next video"
+              disabled={!ytHasWork}
+              onclick={() => client.sendControl({ t: "yt_control", action: "next" })}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"
+                ><path d="M6 5l9 7-9 7z" /><path d="M18 5v14" /></svg
               >
-                <svg viewBox="0 0 24 24" aria-hidden="true">
-                  {#if playing}
-                    <path d="M8 5v14M16 5v14" />
-                  {:else}
-                    <path d="M7 5l12 7-12 7z" />
-                  {/if}
-                </svg>
-              </button>
-              <button
-                class="tool"
-                title="Next video"
-                aria-label="Next video"
-                disabled={!hasWork}
-                onclick={() => client.sendControl({ t: "yt_control", action: "next" })}
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true"
-                  ><path d="M6 5l9 7-9 7z" /><path d="M18 5v14" /></svg
-                >
-              </button>
-            {/if}
+            </button>
             <span class="yt-time">{fmtTime(ytShown)}</span>
             <input
               class="yt-seek"
