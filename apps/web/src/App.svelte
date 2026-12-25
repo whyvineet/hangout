@@ -383,10 +383,14 @@
   let mintMembers = $derived(membersOnTeam(0));
   let pinkMembers = $derived(membersOnTeam(1));
   let memberCount = $derived(ui.view?.members.length ?? 0);
+  let onlineMembers = $derived((ui.view?.members ?? []).filter((m) => m.connected));
+  let mintOnlineCount = $derived(onlineMembers.filter((m) => m.team === 0).length);
   let pendingCount = $derived(ui.view?.pendingKnocks.length ?? 0);
   let activeChatInfoTab = $derived(isHost ? chatInfoTab : "people");
   let teamsReady = $derived(
-    !usesTeams ? memberCount >= 2 : mintMembers.length >= 2 && pinkMembers.length >= 2,
+    !usesTeams
+      ? onlineMembers.length >= 2
+      : mintOnlineCount >= 2 && onlineMembers.length - mintOnlineCount >= 2,
   );
   let scoreboardTeams = $derived(
     usesTeams && ui.view?.scribble ? ui.view.scribble.teamScores : null,
@@ -1308,7 +1312,7 @@
               <div class="setup-section-head">
                 <h3 class="setup-section-title">Pick your team</h3>
                 <span class="setup-status" class:is-ready={teamsReady}>
-                  {teamsReady ? "Teams ready" : "Need at least 2 players per team"}
+                  {teamsReady ? "Teams ready" : "Need at least 2 online players per team"}
                 </span>
               </div>
               <div class="teams-grid">
@@ -1349,7 +1353,7 @@
                 <div class="setup-section-badges">
                   <span class="setup-format-note">No teams — everyone plays for their own score</span>
                   <span class="setup-status" class:is-ready={teamsReady}>
-                    {teamsReady ? "Ready to start" : "Need at least 2 players"}
+                    {teamsReady ? "Ready to start" : "Need at least 2 online players"}
                   </span>
                 </div>
               </div>
