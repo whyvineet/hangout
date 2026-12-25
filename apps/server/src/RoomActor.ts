@@ -922,17 +922,6 @@ export class RoomActor {
   }
 
   private handleSticker(member: MemberRecord, stickerId: string, x: number, y: number): void {
-    if (
-      this.scribble &&
-      (this.mode === "SCRIBBLE_CHOOSING" || this.mode === "SCRIBBLE_DRAWING") &&
-      (this.isArtist(member.userId) || member.solved)
-    ) {
-      this.whisper(
-        member,
-        "Stickers are disabled for the drawer and solved players during a round.",
-      );
-      return;
-    }
     const msg: ServerControlMessage = {
       t: "sticker_pop",
       id: this.nextMsgId(),
