@@ -207,6 +207,7 @@
   function selectColor(rgb: RgbColor, hex: string): void {
     activeColorHex = hex;
     canvasEngine?.setColor(rgb);
+    if (activeTool === "eraser") selectTool("pen");
   }
 
   function onColorInputChange(ev: Event): void {
@@ -216,6 +217,7 @@
     const g = Number.parseInt(hex.slice(3, 5), 16);
     const b = Number.parseInt(hex.slice(5, 7), 16);
     canvasEngine?.setColor({ r, g, b });
+    if (activeTool === "eraser") selectTool("pen");
   }
 
   function onWidthInput(ev: Event): void {
@@ -1385,7 +1387,11 @@
       <div class="canvas-wrap" hidden={inHangout || inLobby}>
         <canvas bind:this={fillCanvasEl} class="canvas-layer"></canvas>
         <canvas bind:this={strokeCanvasEl} class="canvas-layer"></canvas>
-        <canvas bind:this={liveCanvasEl} class="canvas-layer canvas-layer--live"></canvas>
+        <canvas
+          bind:this={liveCanvasEl}
+          class="canvas-layer canvas-layer--live"
+          data-tool={canDraw ? activeTool : undefined}
+        ></canvas>
 
         {@render stickerLayer()}
 
@@ -1441,6 +1447,19 @@
             >
               <svg viewBox="0 0 24 24" aria-hidden="true"
                 ><path d="M4 20l4-1L19.5 7.5a2.1 2.1 0 0 0-3-3L5 16l-1 4z" /><path d="M14.5 6.5l3 3" /></svg
+              >
+            </button>
+            <button
+              class="tool"
+              class:is-active={activeTool === "eraser"}
+              aria-pressed={activeTool === "eraser"}
+              title="Eraser"
+              aria-label="Eraser"
+              disabled={!canDraw}
+              onclick={() => selectTool("eraser")}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true"
+                ><path d="M3 15L13 5l7 7-8 8H8l-5-5z" /><path d="M8 10l7 7M12 20h9" /></svg
               >
             </button>
             <button

@@ -6,6 +6,9 @@ import {
   type Point,
 } from "@hangout/protocol";
 
+/** Board background. The eraser paints with it. Keep in sync with --paper in base.css. */
+export const PAPER = { r: 253, g: 248, b: 237 } as const;
+
 export function rgbCss(r: number, g: number, b: number): string {
   return `rgb(${r}, ${g}, ${b})`;
 }
@@ -86,7 +89,7 @@ export function clearCommittedLayers(
 ): void {
   fillCtx.save();
   fillCtx.globalCompositeOperation = "source-over";
-  fillCtx.fillStyle = "#ffffff";
+  fillCtx.fillStyle = rgbCss(PAPER.r, PAPER.g, PAPER.b);
   fillCtx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
   fillCtx.restore();
 

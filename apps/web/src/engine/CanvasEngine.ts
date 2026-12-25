@@ -16,11 +16,12 @@ import {
 import {
   clearCommittedLayers,
   computeFloodFillSpansFromPixels,
+  PAPER,
   rasterizeFillSpans,
   rasterizeStroke,
 } from "./raster.js";
 
-export type DrawingTool = "pen" | "fill";
+export type DrawingTool = "pen" | "eraser" | "fill";
 
 export interface RgbColor {
   readonly r: number;
@@ -548,6 +549,9 @@ export class CanvasEngine {
     const opId = this.nextOpId();
     if (opId === null) return;
 
+    // The eraser is an ordinary stroke in the paper colour, so sync and undo just work.
+    const color = this.tool === "eraser" ? PAPER : this.color;
+
     this.liveCanvas.setPointerCapture(e.pointerId);
     this.activePointerId = e.pointerId;
     this.activeLocalOpId = opId;
@@ -557,9 +561,9 @@ export class CanvasEngine {
     const pending: PendingStroke = {
       kind: "stroke",
       opId,
-      r: this.color.r,
-      g: this.color.g,
-      b: this.color.b,
+      r: color.r,
+      g: color.g,
+      b: color.b,
       width: this.width,
       points: [pt],
     };
@@ -570,9 +574,9 @@ export class CanvasEngine {
       encodeClientFrame({
         type: FrameType.STROKE_START,
         opId,
-        r: this.color.r,
-        g: this.color.g,
-        b: this.color.b,
+        r: color.r,
+        g: color.g,
+        b: color.b,
         width: this.width,
         x: pt.x,
         y: pt.y,
