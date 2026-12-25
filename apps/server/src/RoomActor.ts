@@ -50,6 +50,7 @@ export interface RoomActorOptions {
   readonly hostAvatar?: number;
   readonly videoVerifier: VideoVerifier;
   readonly hostGraceMs?: number;
+  readonly drawerGraceMs?: number;
   readonly idleStrokeTimeoutMs?: number;
   readonly scribbleChooseMs?: number;
   readonly scribbleRoundEndMs?: number;
@@ -131,6 +132,7 @@ interface ScribbleInternalState {
   roundDeltas: Map<string, number>;
   usedWords: Set<string>;
   phaseTimer: NodeJS.Timeout | null;
+  drawerGraceTimer: NodeJS.Timeout | null;
   hintTimers: NodeJS.Timeout[];
 }
 
@@ -141,6 +143,7 @@ const STEAL_WINDOW_SECONDS = 15;
 const MAX_PENDING_KNOCKS = 20;
 const MAX_QUEUE_LENGTH = 50;
 const HOST_GRACE_DEFAULT_MS = 90_000;
+const DRAWER_GRACE_DEFAULT_MS = 5_000;
 const SCRIBBLE_CHOOSE_DEFAULT_MS = 10_000;
 const SCRIBBLE_ROUND_END_DEFAULT_MS = 5_000;
 
@@ -150,6 +153,7 @@ export class RoomActor {
   private hostUserId: string;
   private readonly videoVerifier: VideoVerifier;
   private readonly hostGraceMs: number;
+  private readonly drawerGraceMs: number;
   private readonly idleStrokeTimeoutMs: number;
   private readonly scribbleChooseMs: number;
   private readonly scribbleRoundEndMs: number;
@@ -194,6 +198,7 @@ export class RoomActor {
     this.hostUserId = opts.hostUserId;
     this.videoVerifier = opts.videoVerifier;
     this.hostGraceMs = opts.hostGraceMs ?? HOST_GRACE_DEFAULT_MS;
+    this.drawerGraceMs = opts.drawerGraceMs ?? DRAWER_GRACE_DEFAULT_MS;
     this.idleStrokeTimeoutMs = opts.idleStrokeTimeoutMs ?? IDLE_STROKE_TIMEOUT_MS;
     this.scribbleChooseMs = opts.scribbleChooseMs ?? SCRIBBLE_CHOOSE_DEFAULT_MS;
     this.scribbleRoundEndMs = opts.scribbleRoundEndMs ?? SCRIBBLE_ROUND_END_DEFAULT_MS;
@@ -480,6 +485,20 @@ export class RoomActor {
       this.startHostGraceTimer();
     }
 
+    if (this.scribble) {
+      const sc = this.scribble;
+      if (this.mode === "SCRIBBLE_CHOOSING" && sc.drawerUserId === userId) {
+        this.scheduleDrawerDisconnectGrace(sc);
+      } else if (this.mode === "SCRIBBLE_DRAWING") {
+        if (this.isArtist(userId) && !sc.artists.some((id) => this.members.get(id)?.connected)) {
+          this.scheduleDrawerDisconnectGrace(sc);
+        } else if (!sc.closing && this.allGuessersSolved()) {
+          this.finalizeRound("all_solved");
+          return;
+        }
+      }
+    }
+
     this.broadcastRoomState();
   }
 
@@ -504,6 +523,15 @@ export class RoomActor {
     if (member.userId === this.hostUserId && this.hostGraceTimer) {
       clearTimeout(this.hostGraceTimer);
       this.hostGraceTimer = null;
+    }
+
+    if (
+      this.scribble?.drawerGraceTimer &&
+      ((this.mode === "SCRIBBLE_CHOOSING" && this.scribble.drawerUserId === member.userId) ||
+        (this.mode === "SCRIBBLE_DRAWING" && this.isArtist(member.userId)))
+    ) {
+      clearTimeout(this.scribble.drawerGraceTimer);
+      this.scribble.drawerGraceTimer = null;
     }
 
     const sameBoard = member.boardGen === this.boardGen;
@@ -1107,6 +1135,7 @@ export class RoomActor {
       roundDeltas: new Map(),
       usedWords: new Set(),
       phaseTimer: null,
+      drawerGraceTimer: null,
       hintTimers: [],
     };
     this.scribble = sc;
@@ -1152,23 +1181,25 @@ export class RoomActor {
   }
 
   private buildTurnOrder(): string[][] {
-    const ids = Array.from(this.members.values());
+    const ids = Array.from(this.members.values()).filter((m) => m.connected);
     if (this.gameMode === "individual") {
       return ids.map((m) => [m.userId]);
     }
     const teams = [0, 1].map((t) => ids.filter((m) => m.team === t).map((m) => m.userId));
     const [mint = [], pink = []] = teams;
     const order: string[][] = [];
+    if (this.gameMode === "race") {
+      if (mint.length === 0 || pink.length === 0) return [];
+      const longest = Math.max(mint.length, pink.length);
+      for (let k = 0; k < longest; k++) {
+        const pair = [mint[k % mint.length]!, pink[k % pink.length]!];
+        order.push(k % 2 === 0 ? pair : pair.reverse());
+      }
+      return order;
+    }
     const longest = Math.max(mint.length, pink.length);
     for (let k = 0; k < longest; k++) {
-      if (this.gameMode === "race") {
-        const pair = [mint[k % mint.length], pink[k % pink.length]].filter(
-          (id): id is string => id !== undefined,
-        );
-        order.push(k % 2 === 0 ? pair : pair.reverse());
-      } else {
-        for (const id of [mint[k], pink[k]]) if (id !== undefined) order.push([id]);
-      }
+      for (const id of [mint[k], pink[k]]) if (id !== undefined) order.push([id]);
     }
     return order;
   }
@@ -1179,17 +1210,22 @@ export class RoomActor {
     drawSeconds?: number,
   ): void {
     if (actor.userId !== this.hostUserId) return;
+    const online = Array.from(this.members.values()).filter((m) => m.connected);
     const usesTeams =
       this.gameMode === "team" || this.gameMode === "steal" || this.gameMode === "race";
     if (usesTeams) {
-      const mint = Array.from(this.members.values()).filter((m) => m.team === 0).length;
-      if (mint < 2 || this.members.size - mint < 2) {
-        this.sendError(actor, "NEED_PLAYERS", "Team modes need at least 2 players on each team.");
+      const mint = online.filter((m) => m.team === 0).length;
+      if (mint < 2 || online.length - mint < 2) {
+        this.sendError(
+          actor,
+          "NEED_PLAYERS",
+          "Team modes need at least 2 online players on each team.",
+        );
         return;
       }
     }
-    if (this.members.size < 2) {
-      this.sendError(actor, "NEED_PLAYERS", "Need at least 2 admitted players to start Scribble.");
+    if (online.length < 2) {
+      this.sendError(actor, "NEED_PLAYERS", "Need at least 2 online players to start Scribble.");
       return;
     }
 
@@ -1224,6 +1260,76 @@ export class RoomActor {
     this.beginDrawingPhase(chosen);
   }
 
+  private hasEnoughOnlinePlayers(): boolean {
+    let online = 0;
+    let mint = 0;
+    let pink = 0;
+    for (const m of this.members.values()) {
+      if (!m.connected) continue;
+      online++;
+      if (m.team === 0) mint++;
+      else pink++;
+    }
+    if (online < 2) return false;
+    if (this.gameMode === "race") return mint >= 1 && pink >= 1;
+    return true;
+  }
+
+  private resolveTurnArtists(turn: string[] | undefined): string[] | null {
+    if (!turn || turn.length === 0) return null;
+    if (this.gameMode !== "race") {
+      const id = turn[0]!;
+      return this.members.get(id)?.connected ? [id] : null;
+    }
+    const resolved: string[] = [];
+    for (const id of turn) {
+      const member = this.members.get(id);
+      if (!member) return null;
+      if (member.connected) {
+        resolved.push(id);
+        continue;
+      }
+      const replacement = Array.from(this.members.values()).find(
+        (m) => m.connected && m.team === member.team && !resolved.includes(m.userId),
+      );
+      if (!replacement) return null;
+      resolved.push(replacement.userId);
+    }
+    return resolved;
+  }
+
+  private finishScribbleGame(sc: ScribbleInternalState, prefix?: string): void {
+    this.mode = "SCRIBBLE_LOBBY";
+    sc.drawerUserId = null;
+    sc.artists = [];
+    sc.secretWord = null;
+    sc.wordChoices = null;
+    sc.endsAtServerMs = 0;
+    sc.result = this.describeResult(sc);
+    const summary = prefix ? `${prefix} ${sc.result}` : `Game finished! ${sc.result}`;
+    this.broadcastSystemChat(summary);
+    this.broadcastRoomState();
+  }
+
+  private scheduleDrawerDisconnectGrace(sc: ScribbleInternalState): void {
+    if (sc.drawerGraceTimer) clearTimeout(sc.drawerGraceTimer);
+    sc.drawerGraceTimer = this.setManagedTimeout(() => {
+      if (!this.scribble || this.scribble !== sc) return;
+      sc.drawerGraceTimer = null;
+      if (this.mode === "SCRIBBLE_CHOOSING") {
+        const drawer = sc.drawerUserId ? this.members.get(sc.drawerUserId) : undefined;
+        if (!drawer?.connected) {
+          this.broadcastSystemChat(`${drawer?.nickname ?? "Drawer"} went offline; skipping turn.`);
+          this.startNextScribbleTurn();
+        }
+      } else if (this.mode === "SCRIBBLE_DRAWING") {
+        if (!sc.artists.some((id) => this.members.get(id)?.connected)) {
+          this.finalizeRound("drawer_left");
+        }
+      }
+    }, this.drawerGraceMs);
+  }
+
   private startNextScribbleTurn(): void {
     const sc = this.scribble;
     if (!sc) return;
@@ -1235,41 +1341,42 @@ export class RoomActor {
       m.solved = false;
     }
 
-    // Advance cursor to the next turn whose artists are all still here
-    const playable = (turn: string[] | undefined) =>
-      turn !== undefined && turn.every((id) => this.members.has(id));
-    while (sc.turnCursor < sc.turnOrder.length && !playable(sc.turnOrder[sc.turnCursor])) {
+    if (!this.hasEnoughOnlinePlayers()) {
+      this.finishScribbleGame(sc, "Game stopped: not enough online players.");
+      return;
+    }
+
+    let artists: string[] | null = null;
+    while (sc.turnCursor < sc.turnOrder.length) {
+      artists = this.resolveTurnArtists(sc.turnOrder[sc.turnCursor]);
+      if (artists) break;
       sc.turnCursor++;
     }
-    if (sc.turnCursor >= sc.turnOrder.length) {
+
+    if (!artists) {
       if (sc.round >= sc.maxRounds) {
-        this.mode = "SCRIBBLE_LOBBY";
-        sc.drawerUserId = null;
-        sc.artists = [];
-        sc.secretWord = null;
-        sc.wordChoices = null;
-        sc.endsAtServerMs = 0;
-        sc.result = this.describeResult(sc);
-        this.broadcastSystemChat(`Game finished! ${sc.result}`);
-        this.broadcastRoomState();
+        this.finishScribbleGame(sc);
         return;
       }
       sc.round++;
       sc.turnOrder = this.buildTurnOrder();
       sc.turnCursor = 0;
+      while (sc.turnCursor < sc.turnOrder.length) {
+        artists = this.resolveTurnArtists(sc.turnOrder[sc.turnCursor]);
+        if (artists) break;
+        sc.turnCursor++;
+      }
+      if (!artists) {
+        this.finishScribbleGame(sc, "Game stopped: not enough online players.");
+        return;
+      }
     }
 
-    const artists = sc.turnOrder[sc.turnCursor] ?? [];
-    const drawerId = artists[0] ?? null;
+    const drawerId = artists[0]!;
     sc.turnCursor++;
-    if (!drawerId || !this.members.has(drawerId)) {
-      this.mode = "SCRIBBLE_LOBBY";
-      this.broadcastRoomState();
-      return;
-    }
 
     sc.drawerUserId = drawerId;
-    sc.artists = [...artists];
+    sc.artists = artists;
     sc.stage = "guess";
     sc.secretWord = null;
     sc.wordChoices = pickWordChoices(3, sc.usedWords);
@@ -1286,6 +1393,16 @@ export class RoomActor {
 
     sc.phaseTimer = this.setManagedTimeout(() => {
       if (this.mode === "SCRIBBLE_CHOOSING" && this.scribble?.wordChoices?.[0]) {
+        const currentDrawer = this.scribble.drawerUserId
+          ? this.members.get(this.scribble.drawerUserId)
+          : undefined;
+        if (!currentDrawer?.connected) {
+          this.broadcastSystemChat(
+            `${currentDrawer?.nickname ?? "Drawer"} is offline; skipping turn.`,
+          );
+          this.startNextScribbleTurn();
+          return;
+        }
         this.beginDrawingPhase(this.scribble.wordChoices[0]);
       }
     }, this.scribbleChooseMs);
@@ -1436,6 +1553,10 @@ export class RoomActor {
     if (this.scribble.phaseTimer) {
       clearTimeout(this.scribble.phaseTimer);
       this.scribble.phaseTimer = null;
+    }
+    if (this.scribble.drawerGraceTimer) {
+      clearTimeout(this.scribble.drawerGraceTimer);
+      this.scribble.drawerGraceTimer = null;
     }
     for (const t of this.scribble.hintTimers) {
       clearTimeout(t);

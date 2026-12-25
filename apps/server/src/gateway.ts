@@ -26,6 +26,7 @@ export interface HangoutServerOptions {
   readonly allowedOrigins?: readonly string[];
   readonly pingIntervalMs?: number;
   readonly hostGraceMs?: number;
+  readonly drawerGraceMs?: number;
   readonly idleStrokeTimeoutMs?: number;
   readonly scribbleChooseMs?: number;
   readonly scribbleRoundEndMs?: number;
@@ -143,6 +144,7 @@ export function createHangoutServer(options: HangoutServerOptions = {}): Hangout
         hostAvatar: avatar,
         videoVerifier,
         ...(options.hostGraceMs !== undefined ? { hostGraceMs: options.hostGraceMs } : {}),
+        ...(options.drawerGraceMs !== undefined ? { drawerGraceMs: options.drawerGraceMs } : {}),
         ...(options.idleStrokeTimeoutMs !== undefined
           ? { idleStrokeTimeoutMs: options.idleStrokeTimeoutMs }
           : {}),
