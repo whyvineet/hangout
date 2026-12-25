@@ -697,7 +697,7 @@ export class RoomActor {
         this.handleYtRemove(member, msg.queueItemId);
         return;
       case "yt_control":
-        this.handleYtControl(member, msg.action, msg.offsetSec);
+        this.handleYtControl(msg.action, msg.offsetSec);
         return;
       case "yt_report":
         this.handleYtReport(member, msg.event, msg.videoId, msg.errorCode);
@@ -989,11 +989,9 @@ export class RoomActor {
   }
 
   private handleYtControl(
-    member: MemberRecord,
     action: "play" | "pause" | "seek" | "next",
     offsetSec?: number,
   ): void {
-    if (member.userId !== this.hostUserId) return;
     if (this.mode !== "HANGOUT_FREE") return;
     if (action === "play") this.youtube.play();
     else if (action === "pause") this.youtube.pause();
