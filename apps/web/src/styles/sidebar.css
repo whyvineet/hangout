@@ -213,10 +213,10 @@
   height: 20px;
   appearance: none;
   background: transparent;
-  cursor: pointer;
+  cursor: var(--cursor-point);
 }
 .yt-seek:disabled {
-  cursor: default;
+  cursor: var(--cursor-hand);
 }
 .yt-seek::-webkit-slider-runnable-track {
   box-sizing: border-box;

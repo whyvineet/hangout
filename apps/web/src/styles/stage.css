@@ -124,7 +124,7 @@
   width: var(--stage-canvas-w);
   aspect-ratio: 800 / 600;
   flex: none;
-  background: #fff;
+  background: var(--paper);
   border: 3px solid var(--ink);
   border-radius: var(--radius);
   overflow: hidden;
@@ -139,7 +139,22 @@
 }
 .canvas-layer--live {
   touch-action: none;
-  cursor: crosshair;
+}
+/* Tool cursors only for whoever can draw; hotspots sit on the tip. */
+.canvas-layer--live[data-tool="pen"] {
+  cursor:
+    url("../cursors/pencil.svg") 3 29,
+    crosshair;
+}
+.canvas-layer--live[data-tool="eraser"] {
+  cursor:
+    url("../cursors/eraser.svg") 9 26,
+    cell;
+}
+.canvas-layer--live[data-tool="fill"] {
+  cursor:
+    url("../cursors/fill.svg") 4 27,
+    crosshair;
 }
 
 .sticker-layer {
@@ -352,7 +367,7 @@
 .swatch--custom {
   display: block;
   overflow: hidden;
-  cursor: pointer;
+  cursor: var(--cursor-point);
   background: conic-gradient(#ef4444, #eab308, #22c55e, #0ea5e9, #6366f1, #ec4899, #ef4444);
 }
 .swatch--custom input {
@@ -361,7 +376,7 @@
   width: 40px;
   height: 40px;
   opacity: 0;
-  cursor: pointer;
+  cursor: var(--cursor-point);
 }
 .swatch--custom:focus-within {
   outline: 2px solid var(--accent);

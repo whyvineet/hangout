@@ -527,5 +527,5 @@
 .chat-send:disabled {
   background: var(--accent-soft);
   color: var(--muted);
-  cursor: default;
+  cursor: var(--cursor-hand);
 }

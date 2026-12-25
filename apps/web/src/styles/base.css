@@ -5,6 +5,10 @@
   --bg: #e9e2ff;
   --grid: #d8cdfb;
   --surface: #ffffff;
+  /* Keep in sync with PAPER in engine/raster.ts */
+  --paper: #fdf8ed;
+  --cursor-hand: url("../cursors/hand.svg") 11 3, auto;
+  --cursor-point: url("../cursors/hand-point.svg") 11 3, pointer;
   --surface-2: #f3efff;
   --line: #1f1740;
   --line-strong: #1f1740;
@@ -34,6 +38,7 @@
 }
 
 html {
+  cursor: var(--cursor-hand);
   -webkit-text-size-adjust: 100%;
 }
 
@@ -60,8 +65,21 @@ select {
   color: inherit;
 }
 
-button {
-  cursor: pointer;
+a[href],
+button,
+select,
+summary,
+input[type="range"],
+input[type="color"],
+input[type="checkbox"],
+input[type="radio"] {
+  cursor: var(--cursor-point);
+}
+
+button:disabled,
+input:disabled,
+select:disabled {
+  cursor: not-allowed;
 }
 
 :focus-visible {
