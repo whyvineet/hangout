@@ -120,6 +120,7 @@
 
 .canvas-wrap {
   position: relative;
+  isolation: isolate;
   width: var(--stage-canvas-w);
   aspect-ratio: 800 / 600;
   flex: none;
@@ -144,6 +145,7 @@
 .sticker-layer {
   position: absolute;
   inset: 0;
+  z-index: 20;
   pointer-events: none;
   overflow: hidden;
 }

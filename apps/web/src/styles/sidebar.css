@@ -83,6 +83,7 @@
 }
 .yt-frame-box {
   position: relative;
+  isolation: isolate;
   aspect-ratio: 16 / 9;
   background: #0f0b24;
   border-radius: var(--radius-sm);
